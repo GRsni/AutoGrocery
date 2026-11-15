@@ -6,6 +6,7 @@ require (
 	github.com/go-rod/rod v0.116.2
 	github.com/go-rod/stealth v0.4.9
 	github.com/ledongthuc/pdf v0.0.0-20250511090121-5959a4027728
+	github.com/otiai10/gosseract/v2 v2.4.1
 	golang.org/x/oauth2 v0.36.0
 	google.golang.org/api v0.283.0
 )

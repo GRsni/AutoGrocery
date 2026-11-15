@@ -52,6 +52,17 @@ func GetMessagesFromLabel(ctx context.Context, manager Manager, labelId string) 
 	return messages
 }
 
+func GetMessageSubject(message gmail.Message) string {
+
+	for _, header := range message.Payload.Headers {
+		if header.Name == "Subject" {
+			return header.Value
+		}
+	}
+
+	return ""
+}
+
 func GetAttachmentFromMessage(ctx context.Context, manager Manager, messageId string, attachmentId string) []byte {
 	attachment, err := manager.Service.Users.Messages.Attachments.Get(User, messageId, attachmentId).Context(ctx).Do()
 	if err != nil {

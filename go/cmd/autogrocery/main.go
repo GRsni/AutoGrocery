@@ -2,11 +2,11 @@ package main
 
 import (
 	"autoGrocery/internal"
-	"autoGrocery/internal/carrefour"
-	"autoGrocery/internal/dia"
 	"autoGrocery/internal/google/gm"
 	"autoGrocery/internal/google/sh"
-	"autoGrocery/internal/mercadona"
+	"autoGrocery/internal/stores/carrefour"
+	"autoGrocery/internal/stores/dia"
+	"autoGrocery/internal/stores/mercadona"
 	"autoGrocery/internal/token"
 	"autoGrocery/pkg/constants"
 	"context"
