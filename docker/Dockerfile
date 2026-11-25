@@ -3,8 +3,13 @@ FROM golang:1.26-bookworm AS go-builder
 
 WORKDIR /src/go
 COPY go/ .
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libleptonica-dev \
+    libtesseract-dev \
+    git \
+    && rm -rf /var/lib/apt/lists/*
 RUN go mod download
-RUN go build -ldflags "-X main.Version=$(git describe --tags --always --dirty)-$(date +%Y-%m-%dT%H:%M:%SZ)" -o /usr/local/bin/autogrocery ./cmd/autogrocery/
+RUN go build -ldflags "-X main.Version=$(git describe --tags --always --dirty 2>/dev/null || echo 'unknown')-$(date +%Y-%m-%dT%H:%M:%SZ)" -o /usr/local/bin/autogrocery ./cmd/autogrocery/
 
 # Final stage: Python + Playwright + Go binary (Debian-based for Raspberry Pi OS compatibility)
 FROM python:3.12-slim-bookworm
@@ -18,6 +23,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     xvfb \
     chromium \
     chromium-driver \
+    liblept5 \
+    libtesseract5 \
     libgtk-3-0 \
     libdbus-1-3 \
     libnss3 \

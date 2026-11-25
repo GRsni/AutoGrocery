@@ -125,7 +125,7 @@ func getTokenFromWeb(config *oauth2.Config) (*oauth2.Token, error) {
 	authURL := config.AuthCodeURL("state-token", oauth2.AccessTypeOffline)
 
 	// 1. Automate Browser Opening
-	log.Printf("Opening authentication link in your default browser...")
+	slog.Debug("Opening authentication link in your default browser...")
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
@@ -185,7 +185,7 @@ func tokenFromFile(file string) (*oauth2.Token, error) {
 
 // saveToken saves a token to a file path.
 func saveToken(path string, token *oauth2.Token) {
-	fmt.Printf("Saving credential file to: %s\n", path)
+	slog.Info(fmt.Sprintf("Saving credential file to: %s\n", path))
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		log.Fatalf("Unable to cache oauth token: %v", err)

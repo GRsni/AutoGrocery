@@ -1,0 +1,16 @@
+[Unit]
+Description=OCR Service
+After=network.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/<user>/autogrocery
+ExecStart=/home/<user>/miniconda3/bin/python /home/<user>/autogrocery/ocr.py
+Restart=always
+RestartSec=5
+# Optional: ensure PATH includes conda bin if your script needs it
+Environment="PATH=/home/<user>/miniconda3/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+[Install]
+WantedBy=multi-user.target

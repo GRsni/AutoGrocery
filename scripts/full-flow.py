@@ -23,7 +23,7 @@ COOKIES_FILE = (
 LOGIN_URL = "https://www.dia.es/login"
 PROJECT_ROOT = Path(__file__).parent.parent
 MAX_COOKIES_AGE = 55
-HEADLESS = True
+HEADLESS = False
 
 
 def load_credentials() -> dict[str]:
@@ -162,22 +162,23 @@ def run_go_service(project_root: Path) -> None:
         print("Go service completed successfully.")
 
 
-def reload_cookies(credentials: dict[str]):
+def reload_cookies(credentials: dict[str]) -> bool:
+    """Reload DIA cookies. Returns True on success, False on failure."""
     print("Opening dia.es/login with invisible_playwright...")
     # Pass --no-sandbox for Docker/headless environments
     extra_args = ["--no-sandbox"]
 
-    with InvisiblePlaywright(extra_args=extra_args, headless=HEADLESS) as browser:
-        context = browser.new_context(
-            locale="es-ES",
-            timezone_id="Europe/Madrid",
-            color_scheme="light",
-            geolocation={"longitude": -3.7038, "latitude": 40.4168},  # Madrid
-        )
+    try:
+        with InvisiblePlaywright(extra_args=extra_args, headless=HEADLESS) as browser:
+            context = browser.new_context(
+                locale="es-ES",
+                timezone_id="Europe/Madrid",
+                color_scheme="light",
+                geolocation={"longitude": -3.7038, "latitude": 40.4168},  # Madrid
+            )
 
-        page = context.new_page()
+            page = context.new_page()
 
-        try:
             # Navigate to login page
             print(f"Navigating to {LOGIN_URL}...")
             page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30000)
@@ -315,14 +316,22 @@ def reload_cookies(credentials: dict[str]):
                 time.sleep(5)
             time.sleep(2)
 
-            # If still on login page, prompt for manual completion
+            # If still on login page, handle differently for headless vs interactive
             if "login" in page.url.lower():
                 print(
                     "Warning: Still on login page. You may need to complete manual steps (captcha, 2FA, etc.)."
                 )
-                print("Waiting for you to complete them... (press Ctrl+C to cancel)")
-                print("Press Enter when login is complete...")
-                input()
+                # Check if we're in a headless/cron context (no stdin)
+                if not sys.stdin.isatty():
+                    print("Headless mode detected — cannot prompt for manual input.")
+                    print("Skipping cookie refresh; continuing to other stores...")
+                    page.close()
+                    browser.close()
+                    return False  # Signal that cookie refresh failed
+                else:
+                    print("Waiting for you to complete them... (press Ctrl+C to cancel)")
+                    print("Press Enter when login is complete...")
+                    input()
 
             # Navigate to /my-account to ensure full login
             print("Navigating to /my-account to verify login...")
@@ -344,19 +353,19 @@ def reload_cookies(credentials: dict[str]):
                 print(
                     "Warning: No cookies found. Login may have failed.", file=sys.stderr
                 )
-                sys.exit(1)
+                page.close()
+                browser.close()
+                return False  # Signal that cookie refresh failed
 
             # Export cookies
             export_netscape_cookies(cookies, COOKIES_FILE)
             print("\nDone! Cookies exported successfully.")
 
-            page.close()
+            return True  # Signal success
 
-        except Exception as e:
-            print(f"Error: {e}", file=sys.stderr)
-            sys.exit(1)
-        finally:
-            browser.close()
+    except Exception as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return False  # Context manager already cleaned up
 
 def main():
     parser = argparse.ArgumentParser()
@@ -366,15 +375,18 @@ def main():
     args = parser.parse_args()
 
     # Check if existing cookies are still fresh
+    cookie_refresh_ok = True
     if args.force_reload or not cookies_are_fresh(COOKIES_FILE, max_age_minutes=MAX_COOKIES_AGE):
         print("Cookies will be refreshed...")
         creds = load_credentials()
-        reload_cookies(credentials=creds)
+        cookie_refresh_ok = reload_cookies(credentials=creds)
+        if not cookie_refresh_ok:
+            print("Cookie refresh failed — will continue with existing cookies (if any).")
 
-    if args.skip_go: 
-        print("Skip Go service flag enabled, terminating early")    
+    if args.skip_go:
+        print("Skip Go service flag enabled, terminating early")
         return
-    
+
     print("Running go service")
     run_go_service(PROJECT_ROOT)
    

@@ -4,6 +4,8 @@ import (
 	"autoGrocery/internal"
 	"autoGrocery/internal/google/gm"
 	"autoGrocery/internal/google/sh"
+	"autoGrocery/internal/ocr"
+	"autoGrocery/internal/stores/alcampo"
 	"autoGrocery/internal/stores/carrefour"
 	"autoGrocery/internal/stores/dia"
 	"autoGrocery/internal/stores/mercadona"
@@ -35,6 +37,7 @@ const CredsFilePath = "config/credentials/secrets.json"
 const TokenFilePath = "config/credentials/token.json"
 const CookiesPath = "config/credentials/cookies-www-dia-es.txt"
 const SheetReadRange = "A2:F300"
+const debugImagesPath = "./images/debug/"
 
 func setupLogger() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
@@ -52,7 +55,7 @@ func main() {
 	flag.Parse()
 
 	if *showVersion {
-		fmt.Printf("Version: %s\nBuild Date: %s\n", Version, BuildDate)
+		slog.Info("Version: %s\nBuild Date: %s\n", Version, BuildDate)
 		os.Exit(0)
 	}
 
@@ -61,7 +64,7 @@ func main() {
 	storesToFetch := parseStoreOverride(stores)
 
 	currentYear, currentMonth, currentDay := currentTime.Date()
-	fmt.Println("Current date:", currentYear, constants.FromTimeMonth(currentMonth), currentDay)
+	slog.Info(fmt.Sprintf("Current date: %d %s %d", currentYear, constants.FromTimeMonth(currentMonth), currentDay))
 
 	sheetPageName := getSheetName(currentYear, currentMonth)
 
@@ -80,11 +83,11 @@ func main() {
 
 	ticketsFromSheet, err := sh.GetSheetTicketList(sheetsManager, SheetReadRange)
 	if err != nil {
-		slog.Error("Couldnt load tickets from sheet", "ERROR", err)
-		os.Exit(1)
+		slog.Warn("Could not load tickets from sheet (will scrape without dedup)", "ERROR", err)
+		ticketsFromSheet = []sh.Entry{}
+	} else {
+		slog.Info(fmt.Sprintf("Fetched %d tickets for %v %v %v", len(ticketsFromSheet), currentYear, constants.FromTimeMonth(currentMonth), currentDay))
 	}
-
-	slog.Info(fmt.Sprintf("Fetched %d tickets for %v %v %v", len(ticketsFromSheet), currentYear, constants.FromTimeMonth(currentMonth), currentDay))
 
 	newTicketsMap := getAllTicketsFromStores(ctx, gmailManager, ticketsFromSheet, firstOfMonth, storesToFetch)
 
@@ -133,6 +136,9 @@ func parseStoreOverride(stores *string) []string {
 		if slices.Contains(constants.Stores, store) {
 			storeOverride = append(storeOverride, store)
 		}
+		if store == "OCR" {
+			storeOverride = append(storeOverride, constants.OCRStores...)
+		}
 	}
 	if len(storeOverride) > 0 {
 		return storeOverride
@@ -153,8 +159,7 @@ func getSheetName(currentYear int, currentMonth time.Month) string {
 
 func uploadNewTickets(newEntryList []sh.Entry, sheetsManager sh.Manager) {
 	if err := sh.WriteAllTickets(sheetsManager, newEntryList); err != nil {
-		slog.Error("Failed to upload tickets", "ERROR", err)
-		os.Exit(1)
+		slog.Warn("Failed to upload tickets to sheet (tickets were scraped successfully)", "ERROR", err)
 	}
 }
 
@@ -219,6 +224,10 @@ func getTicketsForStore(ctx context.Context, gmManager gm.Manager, store string,
 		newFoundTickets = getDiaTickets(ctx, lastEntryToCompare, excluded)
 	case constants.CARREFOUR:
 		newFoundTickets = getCarrefourTickets(ctx, gmManager, lastEntryToCompare, excluded)
+	case constants.ALCAMPO:
+		newFoundTickets = getAlcampoTickets(ctx, gmManager, lastEntryToCompare)
+	case constants.RODAL_CASH, constants.SUPER_CARMELA:
+		newFoundTickets = getOCRTickets(ctx, gmManager, lastEntryToCompare, excluded)
 	}
 	slog.Info("Found new tickets", "TICKETS", len(newFoundTickets), "STORE", store)
 	return newFoundTickets
@@ -255,6 +264,36 @@ func getCarrefourTickets(ctx context.Context, manager gm.Manager, lastEntryToCom
 	page.Close()
 	return newTickets
 }
+
+func getAlcampoTickets(ctx context.Context, manager gm.Manager, lastEntryToCompare sh.Entry) []internal.Ticket {
+	tickets := alcampo.GetTicketList(ctx, manager, lastEntryToCompare)
+	return tickets
+}
+
+func getRodalTickets(ctx context.Context, manager gm.Manager, lastEntryToCompare sh.Entry, excluded internal.Excluded) []internal.Ticket {
+
+	return nil
+}
+
+func getCarmelaTickets(ctx context.Context, manager gm.Manager, lastEntryToCompare sh.Entry, excluded internal.Excluded) []internal.Ticket {
+
+	return nil
+}
+
+func getOCRTickets(ctx context.Context, manager gm.Manager, lastEntryToCompare sh.Entry, excluded internal.Excluded) []internal.Ticket {
+	var TicketsLabel = "Label_6287387637106545804"
+	messages := gm.GetMessagesFromLabel(ctx, manager, TicketsLabel)
+	for _, message := range messages {
+
+		fmt.Println(gm.GetMessageSubject(*message))
+		attach := gm.GetAttachmentFromMessage(ctx, manager, message.Id, message.Payload.Parts[1].Body.AttachmentId)
+
+		fmt.Println(ocr.ReadText(attach))
+	}
+	return nil
+}
+
+// func getOCRFiles(ctx context.Context, manager gm.Manager) [string]
 
 func CombineTickets(allTickets map[string][]internal.Ticket) []internal.Ticket {
 	ticketList := make([]internal.Ticket, 0)

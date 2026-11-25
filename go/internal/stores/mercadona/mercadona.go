@@ -138,7 +138,6 @@ func getTicketItems(ctx context.Context, manager gm.Manager, m *gmail.Message) i
 			totalCorrect := isTotalCorrect(qty, price, total)
 			if !totalCorrect {
 				slog.Debug("Item total not correct, discarding item", "ITEM", itemName, "STORE", constants.MERCADONA)
-				fmt.Printf("%.2f", qty*price)
 				continue
 			}
 			items = append(items, internal.Item{Name: itemName, Amount: qty, Price: price, Total: total})
