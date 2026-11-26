@@ -40,7 +40,8 @@ const (
 	SelectorTicketDateField   = `p.date-field`
 	SelectorTicketPriceField  = `div.price-field p`
 	SelectorShowMoreLink      = "a"
-	TextShowAll               = "Ver todas"
+	TextShowAllTickets        = "Ver todas"
+	TextShowAllTicketItems    = "Mostrar todos"
 	SelectorTableFooter       = "table.table-white tfoot tr"
 	SelectorDiscountLabel     = "td"
 	TextDiscountApplied       = "DESCUENTOS APLICADOS"
@@ -171,7 +172,7 @@ func LoginToCarrefour(ctx context.Context, manager gm.Manager, credsPath string)
 	frame.MustElement(SelectorGigyaSubmit).MustClick()
 	frame.MustWaitLoad().MustWaitIdle()
 	utils.HumanDelay()
-	slog.Debug("Entered user details, waiting for 2FA email", "STORE", "CARREFOUR")
+	slog.Debug("Entered user details, waiting for 2FA email", "STORE", constants.CARREFOUR)
 
 	handle2FA(ctx, manager, page)
 
@@ -180,12 +181,13 @@ func LoginToCarrefour(ctx context.Context, manager gm.Manager, credsPath string)
 	utils.HumanDelay()
 	page.MustElement(SelectorAreaPrivadaLink).MustClick()
 	page.MustWaitStable().MustWaitIdle()
+	slog.Debug("Accessed account page", "STORE", constants.CARREFOUR)
 	// Optionally click on cookies
 	page.Mouse.MustMoveTo(700, 410)
 	page.Mouse.MustClick("left")
-	page.MustElementR(SelectorShowMoreLink, TextShowAll).MustClick()
+	page.MustElementR(SelectorShowMoreLink, TextShowAllTickets).MustClick()
 	page.MustWaitStable().MustWaitIdle()
-	slog.Info("Logged into Carrefour, loading tickets now", "STORE", "CARREFOUR")
+	slog.Info("Logged into Carrefour, loading tickets now", "STORE", constants.CARREFOUR)
 
 	return page, cleanup, nil
 }
@@ -199,9 +201,9 @@ func handle2FA(ctx context.Context, manager gm.Manager, page *rod.Page) {
 
 	code, err2FA := get2FACode(ctx, manager)
 	if err2FA != nil {
-		slog.Error("Error while fetching 2FA code", "ERROR", err2FA)
+		slog.Error("Error while fetching 2FA code", "ERROR", err2FA, "STORE", constants.CARREFOUR)
 	}
-	slog.Debug("Received 2FA message, inputing code", "STORE", "CARREFOUR")
+	slog.Debug("Received 2FA message, inputing code", "STORE", constants.CARREFOUR)
 
 	page.Mouse.MustMoveTo(850, 450).MustClick("left")
 	keys := make([]input.Key, 0, len(code))
@@ -267,21 +269,21 @@ func GetTicketList(page *rod.Page, lastEntryToCompare sh.Entry, excludedIds []st
 
 	var totalRows, errGetRowsNumber = getNumberOfTickets(page)
 	if errGetRowsNumber != nil {
-		slog.Error("Unable to get list of tickets", "ERROR", errGetRowsNumber)
+		slog.Error("Unable to get list of tickets", "ERROR", errGetRowsNumber, "STORE", constants.CARREFOUR)
 	}
 	tickets := make([]internal.Ticket, 0, totalRows)
 
 	for i := 0; i < totalRows; i++ {
 		pageRows, errTicketList := page.Elements(SelectorTicketElem)
 		if errTicketList != nil {
-			slog.Debug("Error finding ticket list items", "ERROR", errTicketList)
+			slog.Debug("Error finding ticket list items", "ERROR", errTicketList, "STORE", constants.CARREFOUR)
 			return []internal.Ticket{} // consistent with Dia/Mercadona: empty slice, not nil
 		}
 		row := pageRows[i]
 		dateStr := strings.TrimSpace(row.MustElement(SelectorTicketDateField).MustText())
 		ticketDate, errParseDate := time.Parse(constants.TicketDateFormat, dateStr)
 		if errParseDate != nil {
-			slog.Warn("Unable to get ticket date", "ERROR", errParseDate)
+			slog.Warn("Unable to get ticket date", "ERROR", errParseDate, "STORE", constants.CARREFOUR)
 			continue
 		}
 		ticketDateComparison := lastEntryToCompare.Date.Compare(ticketDate)
@@ -291,13 +293,13 @@ func GetTicketList(page *rod.Page, lastEntryToCompare sh.Entry, excludedIds []st
 		}
 		ticketTotal := utils.ParsePrice(row.MustElement(SelectorTicketPriceField).MustText())
 		if ticketDateComparison == 0 && utils.FloatsEqual(ticketTotal, lastEntryToCompare.Total) {
-			slog.Info("New ticket found has same date and total as last stored ticket, discarding", "DATE", ticketDate, "TOTAL", ticketTotal)
+			slog.Info("New ticket found has same date and total as last stored ticket, discarding", "DATE", ticketDate, "TOTAL", ticketTotal, "STORE", constants.CARREFOUR)
 			continue
 		}
 
 		ticketId := getId(ticketDate, ticketTotal)
 		if slices.Contains(excludedIds, ticketId) {
-			slog.Info("Found excluded ticket, discarding", "ID", ticketId)
+			slog.Info("Found excluded ticket, discarding", "ID", ticketId, "STORE", constants.CARREFOUR)
 			continue
 		}
 
@@ -319,7 +321,7 @@ func GetTicketList(page *rod.Page, lastEntryToCompare sh.Entry, excludedIds []st
 func getNumberOfTickets(page *rod.Page) (int, error) {
 	pageRows, errTicketList := page.Elements(SelectorTicketElem)
 	if errTicketList != nil {
-		slog.Debug("Error finding ticket list items", "ERROR", errTicketList)
+		slog.Debug("Error finding ticket list items", "ERROR", errTicketList, "STORE", constants.CARREFOUR)
 		return 0, errTicketList
 	}
 
@@ -327,9 +329,9 @@ func getNumberOfTickets(page *rod.Page) (int, error) {
 }
 
 func getTicketDetails(page *rod.Page, date time.Time, total float64) *internal.Ticket {
-	hasShowMore, showMoreBtn, errShowAll := page.HasR(SelectorShowMoreLink, TextShowAll)
+	hasShowMore, showMoreBtn, errShowAll := page.HasR(SelectorShowMoreLink, TextShowAllTicketItems)
 	if errShowAll != nil {
-		slog.Error("Error while finding show more button", "ERROR", errShowAll)
+		slog.Error("Error while finding show more button", "ERROR", errShowAll, "STORE", constants.CARREFOUR)
 		return nil
 	}
 	if hasShowMore {
@@ -343,7 +345,7 @@ func getTicketDetails(page *rod.Page, date time.Time, total float64) *internal.T
 
 	totalTicketDiscount := getTotalTicketDiscount(page)
 	if math.Abs(totalTicketDiscount) > 0 {
-		slog.Info("Found general discount applied to ticket, will be split between items", "DISCOUNT", totalTicketDiscount)
+		slog.Info("Found general discount applied to ticket, will be split between items", "DISCOUNT", totalTicketDiscount, "STORE", constants.CARREFOUR)
 		totalDiscountShare := totalTicketDiscount / (float64)(len(items))
 		for i := range items {
 			items[i].Price = items[i].Price + totalDiscountShare/items[i].Amount
@@ -368,7 +370,7 @@ func getTotalTicketDiscount(page *rod.Page) float64 {
 	hasDiscount, discountRow, errHasDiscount := page.Has(SelectorTableFooter)
 	hasDiscount2, _, errHasDiscount2 := page.HasR(SelectorDiscountLabel, TextDiscountApplied)
 	if errHasDiscount != nil || errHasDiscount2 != nil {
-		slog.Error("Error while getting table footer", "ERROR", errHasDiscount)
+		slog.Error("Error while getting table footer", "ERROR", errHasDiscount, "STORE", constants.CARREFOUR)
 	}
 	if hasDiscount && hasDiscount2 {
 		totalDiscountStr := discountRow.MustElement("td.price").MustText()
@@ -384,7 +386,7 @@ func getTotalTicketDiscount(page *rod.Page) float64 {
 func closeTicketPage(page *rod.Page) {
 	ticketClose, err := page.ElementR(SelectorTicketCloseSpan, TextMisCompras)
 	if err != nil {
-		slog.Debug("Cannot find ticket button, skipping")
+		slog.Debug("Cannot find ticket button, skipping", "STORE", constants.CARREFOUR)
 	}
 	ticketClose.MustClick()
 	page.MustWaitLoad().MustWaitStable()

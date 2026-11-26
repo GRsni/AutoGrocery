@@ -2,6 +2,7 @@ package ocr
 
 import (
 	"autoGrocery/pkg/constants"
+	"autoGrocery/utils"
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
@@ -36,7 +37,7 @@ func ReadText(imageData []byte) (*OCRResponse, error) {
 	}
 
 	// CPU-only OCR on a Pi can be slow, so use a generous timeout
-	client := &http.Client{Timeout: 120 * time.Second}
+	client := &http.Client{Timeout: constants.OCRTimeoutSeconds * time.Second}
 
 	err = checkHealth(*client, constants.OCRUrl)
 	if err != nil {
@@ -116,7 +117,7 @@ func condenseText(raw OCRResponse) *OCRResponse {
 			nextLine := raw.Lines[nextRow]
 			nextUpperLeft := nextLine.BoundingBox[0]
 			// compare Y coord for top left corner of both bounding boxes
-			if math.Abs(float64(nextUpperLeft[1]-newBB[1][1])) < 15 {
+			if math.Abs(float64(nextUpperLeft[1]-newBB[1][1])) < constants.OCRSameLineVerticalThresholdPixels {
 				textsToCombine = append(textsToCombine, nextLine.Text)
 				confidences = append(confidences, nextLine.Confidence)
 				newBB[1] = nextLine.BoundingBox[1]
@@ -126,20 +127,11 @@ func condenseText(raw OCRResponse) *OCRResponse {
 			}
 			break
 		}
-		combinedText := strings.Join(textsToCombine, " ")
-		averageConfidence := calculateAverage(confidences)
-		newOccrLine := OCRLine{Text: combinedText, Confidence: averageConfidence, BoundingBox: newBB}
+		combinedText := strings.ToUpper(strings.Join(textsToCombine, " "))
+		averageConfidence := utils.Average(confidences)
 
-		condensed.Lines = append(condensed.Lines, newOccrLine)
+		condensed.Lines = append(condensed.Lines, OCRLine{Text: combinedText, Confidence: averageConfidence, BoundingBox: newBB})
 	}
 
 	return &condensed
-}
-
-func calculateAverage(nums []float64) float64 {
-	sum := 0.0
-	for _, num := range nums {
-		sum += num
-	}
-	return sum / float64(len(nums))
 }

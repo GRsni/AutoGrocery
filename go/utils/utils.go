@@ -35,6 +35,14 @@ func ToCents(x float64) int64 {
 	return int64(math.Round(x * 100))
 }
 
+func Average(nums []float64) float64 {
+	sum := 0.0
+	for _, num := range nums {
+		sum += num
+	}
+	return sum / float64(len(nums))
+}
+
 func StringToFloat(str string, precision int) float64 {
 	parsed, err := strconv.ParseFloat(strings.TrimSpace(strings.ReplaceAll(str, ",", ".")), 32)
 	if err != nil {
