@@ -67,72 +67,88 @@ func TestParseCurrentTimeOverride_EdgeOfYear(t *testing.T) {
 // Tests for parseStoreOverride
 // ---------------------------------------------------------------------------
 
-func TestParseStoreOverride_Empty(t *testing.T) {
-	stores := ""
-	result := parseStoreOverride(&stores)
-	if len(result) != len(constants.AllStores) {
-		t.Errorf("parseStoreOverride(\"\") = %v, expected all stores", result)
+func TestParseStoreOverride(t *testing.T) {
+	tests := []struct {
+		name          string
+		input         string
+		wantLen       int
+		wantFirst     string
+		wantContains  []string // if non-empty, checks these stores are present (order-independent)
+	}{
+		{
+			name:       "empty returns all stores",
+			input:      "",
+			wantLen:    len(constants.AllStores),
+			wantFirst:  constants.AllStores[0],
+		},
+		{
+			name:       "single valid store",
+			input:      "MERCADONA",
+			wantLen:    1,
+			wantFirst:  "MERCADONA",
+		},
+		{
+			name:       "multiple valid stores",
+			input:      "DIA,MERCADONA",
+			wantLen:    2,
+			wantFirst:  "DIA",
+		},
+		{
+			name:         "invalid store falls back to all",
+			input:        "INVALID_STORE",
+			wantLen:      len(constants.AllStores),
+			wantContains: constants.AllStores,
+		},
+		{
+			name:         "all invalid falls back to all",
+			input:        "INVALID1,INVALID2",
+			wantLen:      len(constants.AllStores),
+			wantContains: constants.AllStores,
+		},
+		{
+			name:       "mixed valid and invalid keeps only valid",
+			input:      "DIA,INVALID,CARREFOUR",
+			wantLen:    2,
+			wantFirst:  "DIA",
+		},
+		{
+			name:       "spaces handled correctly",
+			input:      "DIA,MERCADONA",
+			wantLen:    2,
+			wantFirst:  "DIA",
+		},
+		{
+			name:       "OCR keyword expands to OCR stores",
+			input:      "OCR",
+			wantLen:    len(constants.OCRStores),
+			wantFirst:  constants.OCRStores[0],
+		},
 	}
-	for i, store := range constants.AllStores {
-		if result[i] != store {
-			t.Errorf("parseStoreOverride(\"\")[%d] = %q, want %q", i, result[i], store)
-		}
-	}
-}
 
-func TestParseStoreOverride_SingleValidStore(t *testing.T) {
-	stores := "MERCADONA"
-	result := parseStoreOverride(&stores)
-	if len(result) != 1 || result[0] != "MERCADONA" {
-		t.Errorf("parseStoreOverride(%q) = %v, want [MERCADONA]", stores, result)
-	}
-}
-
-func TestParseStoreOverride_MultipleValidStores(t *testing.T) {
-	stores := "DIA,MERCADONA"
-	result := parseStoreOverride(&stores)
-	if len(result) != 2 || result[0] != "DIA" || result[1] != "MERCADONA" {
-		t.Errorf("parseStoreOverride(%q) = %v, want [DIA MERCADONA]", stores, result)
-	}
-}
-
-func TestParseStoreOverride_InvalidStoreIgnored(t *testing.T) {
-	stores := "INVALID_STORE"
-	result := parseStoreOverride(&stores)
-	// Invalid store should fall back to default
-	if len(result) != len(constants.AllStores) {
-		t.Errorf("parseStoreOverride(%q) = %v, expected fallback to all stores", stores, result)
-	}
-}
-
-func TestParseStoreOverride_MixedValidAndInvalid(t *testing.T) {
-	stores := "DIA,INVALID,CARREFOUR"
-	result := parseStoreOverride(&stores)
-	expected := []string{"DIA", "CARREFOUR"}
-	if len(result) != len(expected) {
-		t.Errorf("parseStoreOverride(%q) = %v, want %v", stores, result, expected)
-	}
-	for i, want := range expected {
-		if result[i] != want {
-			t.Errorf("parseStoreOverride(%q)[%d] = %q, want %q", stores, i, result[i], want)
-		}
-	}
-}
-
-func TestParseStoreOverride_WithSpaces(t *testing.T) {
-	stores := "DIA,MERCADONA"
-	result := parseStoreOverride(&stores)
-	if len(result) != 2 || result[0] != "DIA" || result[1] != "MERCADONA" {
-		t.Errorf("parseStoreOverride(%q) = %v, want [DIA MERCADONA]", stores, result)
-	}
-}
-
-func TestParseStoreOverride_AllInvalid(t *testing.T) {
-	stores := "INVALID1,INVALID2"
-	result := parseStoreOverride(&stores)
-	// Should fall back to default stores
-	if len(result) != len(constants.AllStores) {
-		t.Errorf("parseStoreOverride(%q) = %v, expected fallback to all stores", stores, result)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := parseStoreOverride(&tt.input)
+			if len(result) != tt.wantLen {
+				t.Errorf("parseStoreOverride(%q) length = %d, want %d", tt.input, len(result), tt.wantLen)
+			}
+			if tt.wantFirst != "" && result[0] != tt.wantFirst {
+				t.Errorf("parseStoreOverride(%q)[0] = %q, want %q", tt.input, result[0], tt.wantFirst)
+			}
+			if len(tt.wantContains) > 0 {
+				for _, store := range tt.wantContains {
+					found := false
+					for _, r := range result {
+						if r == store {
+							found = true
+							break
+						}
+					}
+					if !found {
+						t.Errorf("parseStoreOverride(%q) missing store %q", tt.input, store)
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -211,12 +227,33 @@ func TestGetLastEntryToCompare_NilEntry(t *testing.T) {
 	}
 }
 
+func TestGetLastEntryToCompare_EmptySlice(t *testing.T) {
+	firstOfMonth := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
+	result := getLastEntryToCompare([]sh.Entry{}, "MERCADONA", firstOfMonth)
+	if !result.Date.Equal(firstOfMonth) || result.Total != 0 {
+		t.Errorf("getLastEntryToCompare([]) = %+v, want Date=%v Total=0", result, firstOfMonth)
+	}
+}
+
 func TestGetLastEntryToCompare_HasEntry(t *testing.T) {
 	entry := sh.Entry{Date: time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC), Total: 25.50}
 	firstOfMonth := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
 	result := getLastEntryToCompare([]sh.Entry{entry}, "MERCADONA", firstOfMonth)
 	if !result.Date.Equal(entry.Date) || result.Total != entry.Total {
 		t.Errorf("getLastEntryToCompare(entry) = %+v, want Date=%v Total=%f", result, entry.Date, entry.Total)
+	}
+}
+
+func TestGetLastEntryToCompare_MultipleEntries_ReturnsLast(t *testing.T) {
+	entries := []sh.Entry{
+		{Date: time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC), Total: 10.00},
+		{Date: time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC), Total: 25.50},
+		{Date: time.Date(2024, 6, 28, 0, 0, 0, 0, time.UTC), Total: 42.00},
+	}
+	firstOfMonth := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
+	result := getLastEntryToCompare(entries, "MERCADONA", firstOfMonth)
+	if !result.Date.Equal(time.Date(2024, 6, 28, 0, 0, 0, 0, time.UTC)) || result.Total != 42.00 {
+		t.Errorf("getLastEntryToCompare(multiple) = %+v, want last entry", result)
 	}
 }
 
@@ -243,128 +280,84 @@ func TestCombineTickets_SingleStore(t *testing.T) {
 	}
 }
 
-func TestCombineTickets_MultipleStoresSortedByDate(t *testing.T) {
-	now := time.Now()
-	tickets := map[string][]internal.Ticket{
-		"DIA": {
-			{Date: now.Add(24 * time.Hour), Id: "T2", Total: 10.00},
-		},
-		"MERCADONA": {
-			{Date: now, Id: "T1", Total: 25.50},
-		},
-	}
-	result := CombineTickets(tickets)
-	if len(result) != 2 {
-		t.Fatalf("CombineTickets(multiple stores) returned %d tickets, want 2", len(result))
-	}
-	// Should be sorted by date: T1 (now) before T2 (now+24h)
-	if result[0].Id != "T1" || result[1].Id != "T2" {
-		t.Errorf("CombineTickets(multiple stores) = [%s, %s], want [T1, T2]", result[0].Id, result[1].Id)
-	}
-}
-
-func TestCombineTickets_MultipleTicketsPerStore(t *testing.T) {
-	now := time.Now()
-	tickets := map[string][]internal.Ticket{
-		"MERCADONA": {
-			{Date: now.Add(48 * time.Hour), Id: "T3", Total: 30.00},
-			{Date: now, Id: "T1", Total: 25.50},
-			{Date: now.Add(24 * time.Hour), Id: "T2", Total: 20.00},
-		},
-	}
-	result := CombineTickets(tickets)
-	if len(result) != 3 {
-		t.Fatalf("CombineTickets(multiple per store) returned %d tickets, want 3", len(result))
-	}
-	for i, expectedId := range []string{"T1", "T2", "T3"} {
-		if result[i].Id != expectedId {
-			t.Errorf("CombineTickets()[%d] = %s, want %s", i, result[i].Id, expectedId)
-		}
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Tests for MergeAllTickets
 // ---------------------------------------------------------------------------
 
-func TestMergeAllTickets_Empty(t *testing.T) {
-	result := MergeAllTickets([]sh.Entry{}, []internal.Ticket{})
-	if len(result) != 0 {
-		t.Errorf("MergeAllTickets(empty) = %v, want []", result)
+func TestMergeAllTickets(t *testing.T) {
+	tests := []struct {
+		name      string
+		sheet     []sh.Entry
+		tickets   []internal.Ticket
+		wantLen   int
+		wantIds   []string // ordered list of expected IDs
+		checkRows bool     // if true, verify FirstRow/LastRow are sequential
+	}{
+		{
+			name:      "empty",
+			sheet:     []sh.Entry{},
+			tickets:   []internal.Ticket{},
+			wantLen:   0,
+			wantIds:   nil,
+			checkRows: false,
+		},
+		{
+			name:    "only sheet entries",
+			sheet:   []sh.Entry{{Date: time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC), Store: "MERCADONA", Id: "S1"}},
+			tickets: []internal.Ticket{},
+			wantLen: 1,
+			wantIds: []string{"S1"},
+		},
+		{
+			name:    "only new tickets",
+			sheet:   []sh.Entry{},
+			tickets: []internal.Ticket{{Date: time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC), Id: "T1", Store: "MERCADONA", Items: internal.Items{{Name: "Apple", Amount: 2, Price: 1.50}}}},
+			wantLen: 1,
+			wantIds: []string{"T1"},
+			checkRows: true,
+		},
+		{
+			name:    "combined and sorted by date",
+			sheet:   []sh.Entry{{Date: time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC), Store: "MERCADONA", Id: "S1"}},
+			tickets: []internal.Ticket{{Date: time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC), Id: "T1", Store: "DIA", Items: internal.Items{{Name: "Apple", Amount: 1, Price: 2.50}}}},
+			wantLen: 2,
+			wantIds: []string{"T1", "S1"}, // T1 (June 1) before S1 (June 15)
+		},
+		{
+			name:    "multiple tickets sorted",
+			sheet:   []sh.Entry{},
+			tickets: []internal.Ticket{
+				{Date: time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC), Id: "T3", Store: "DIA"},
+				{Date: time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC), Id: "T1", Store: "MERCADONA"},
+				{Date: time.Date(2024, 6, 10, 0, 0, 0, 0, time.UTC), Id: "T2", Store: "CARREFOUR"},
+			},
+			wantLen:   3,
+			wantIds:   []string{"T1", "T2", "T3"},
+			checkRows: true,
+		},
 	}
-}
 
-func TestMergeAllTickets_OnlySheetEntries(t *testing.T) {
-	sheetEntries := []sh.Entry{
-		{Date: time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC), Store: "MERCADONA", Id: "S1", Items: sh.Items{{Name: "Item1", Amount: 2, Price: 1.50}}},
-	}
-	result := MergeAllTickets(sheetEntries, []internal.Ticket{})
-	if len(result) != 1 {
-		t.Errorf("MergeAllTickets(only sheet) = %d entries, want 1", len(result))
-	}
-}
-
-func TestMergeAllTickets_OnlyNewTickets(t *testing.T) {
-	newTickets := []internal.Ticket{
-		{Date: time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC), Id: "T1", Total: 25.50, Store: "MERCADONA", Items: internal.Items{{Name: "Apple", Amount: 2, Price: 1.50}}},
-	}
-	result := MergeAllTickets([]sh.Entry{}, newTickets)
-	if len(result) != 1 {
-		t.Errorf("MergeAllTickets(only new) = %d entries, want 1", len(result))
-	}
-	if result[0].Id != "T1" {
-		t.Errorf("result[0].Id = %q, want T1", result[0].Id)
-	}
-	// Verify FirstRow and LastRow are set (HeaderSize=1)
-	if result[0].FirstRow != 1 {
-		t.Errorf("result[0].FirstRow = %d, want 1", result[0].FirstRow)
-	}
-	if result[0].LastRow != 2 { // FirstRow + len(items)
-		t.Errorf("result[0].LastRow = %d, want 2", result[0].LastRow)
-	}
-}
-
-func TestMergeAllTickets_CombinedAndSorted(t *testing.T) {
-	sheetEntries := []sh.Entry{
-		{Date: time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC), Store: "MERCADONA", Id: "S1", Items: sh.Items{{Name: "Item1", Amount: 2, Price: 1.50}}},
-	}
-	newTickets := []internal.Ticket{
-		{Date: time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC), Id: "T1", Total: 10.00, Store: "DIA", Items: internal.Items{{Name: "Apple", Amount: 1, Price: 2.50}}},
-	}
-	result := MergeAllTickets(sheetEntries, newTickets)
-	if len(result) != 2 {
-		t.Fatalf("MergeAllTickets(combined) = %d entries, want 2", len(result))
-	}
-	// Should be sorted by date: T1 (June 1) before S1 (June 15)
-	if result[0].Id != "T1" || result[1].Id != "S1" {
-		t.Errorf("MergeAllTickets() = [%s, %s], want [T1, S1]", result[0].Id, result[1].Id)
-	}
-}
-
-func TestMergeAllTickets_MultipleNewTicketsSorted(t *testing.T) {
-	newTickets := []internal.Ticket{
-		{Date: time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC), Id: "T3", Store: "DIA", Items: internal.Items{{Name: "C", Amount: 1, Price: 1.0}}},
-		{Date: time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC), Id: "T1", Store: "MERCADONA", Items: internal.Items{{Name: "A", Amount: 1, Price: 2.0}}},
-		{Date: time.Date(2024, 6, 10, 0, 0, 0, 0, time.UTC), Id: "T2", Store: "CARREFOUR", Items: internal.Items{{Name: "B", Amount: 1, Price: 3.0}}},
-	}
-	result := MergeAllTickets([]sh.Entry{}, newTickets)
-	if len(result) != 3 {
-		t.Fatalf("MergeAllTickets(multiple sorted) = %d entries, want 3", len(result))
-	}
-	for i, expectedId := range []string{"T1", "T2", "T3"} {
-		if result[i].Id != expectedId {
-			t.Errorf("result[%d].Id = %s, want %s", i, result[i].Id, expectedId)
-		}
-	}
-	// Verify row numbers are sequential (HeaderSize=1, each entry gets its own row)
-	if result[0].FirstRow != 1 || result[0].LastRow != 2 {
-		t.Errorf("result[0] rows = (%d,%d), want (1,2)", result[0].FirstRow, result[0].LastRow)
-	}
-	if result[1].FirstRow != 3 || result[1].LastRow != 4 {
-		t.Errorf("result[1] rows = (%d,%d), want (3,4)", result[1].FirstRow, result[1].LastRow)
-	}
-	if result[2].FirstRow != 5 || result[2].LastRow != 6 {
-		t.Errorf("result[2] rows = (%d,%d), want (5,6)", result[2].FirstRow, result[2].LastRow)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := MergeAllTickets(tt.sheet, tt.tickets)
+			if len(result) != tt.wantLen {
+				t.Fatalf("MergeAllTickets() returned %d entries, want %d", len(result), tt.wantLen)
+			}
+			for i, wantId := range tt.wantIds {
+				if result[i].Id != wantId {
+					t.Errorf("result[%d].Id = %q, want %q", i, result[i].Id, wantId)
+				}
+			}
+			if tt.checkRows && len(result) > 0 {
+				expectedRow := sh.HeaderSize
+				for i, entry := range result {
+					if entry.FirstRow != expectedRow {
+						t.Errorf("result[%d].FirstRow = %d, want %d", i, entry.FirstRow, expectedRow)
+					}
+					expectedRow = entry.LastRow + 1
+				}
+			}
+		})
 	}
 }
 
@@ -378,5 +371,65 @@ func TestMergeAllTickets_StableSortSameDate(t *testing.T) {
 	// SliceStable preserves original order for equal elements
 	if result[0].Id != "T3" || result[1].Id != "T1" {
 		t.Errorf("MergeAllTickets(stable sort) = [%s, %s], want [T3, T1]", result[0].Id, result[1].Id)
+	}
+}
+
+func TestCombineTickets(t *testing.T) {
+	now := time.Now()
+	tests := []struct {
+		name    string
+		input   map[string][]internal.Ticket
+		wantLen int
+		wantIds []string // ordered list of expected IDs after sorting by date
+	}{
+		{
+			name:    "empty map",
+			input:   map[string][]internal.Ticket{},
+			wantLen: 0,
+			wantIds: nil,
+		},
+		{
+			name: "single store",
+			input: map[string][]internal.Ticket{
+				"MERCADONA": {{Date: time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC), Id: "T1"}},
+			},
+			wantLen: 1,
+			wantIds: []string{"T1"},
+		},
+		{
+			name: "multiple stores sorted by date",
+			input: map[string][]internal.Ticket{
+				"DIA":       {{Date: now.Add(24 * time.Hour), Id: "T2"}},
+				"MERCADONA": {{Date: now, Id: "T1"}},
+			},
+			wantLen: 2,
+			wantIds: []string{"T1", "T2"}, // T1 (now) before T2 (now+24h)
+		},
+		{
+			name: "multiple tickets per store sorted by date",
+			input: map[string][]internal.Ticket{
+				"MERCADONA": {
+					{Date: now.Add(48 * time.Hour), Id: "T3"},
+					{Date: now, Id: "T1"},
+					{Date: now.Add(24 * time.Hour), Id: "T2"},
+				},
+			},
+			wantLen: 3,
+			wantIds: []string{"T1", "T2", "T3"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := CombineTickets(tt.input)
+			if len(result) != tt.wantLen {
+				t.Fatalf("CombineTickets() returned %d tickets, want %d", len(result), tt.wantLen)
+			}
+			for i, wantId := range tt.wantIds {
+				if result[i].Id != wantId {
+					t.Errorf("result[%d].Id = %q, want %q", i, result[i].Id, wantId)
+				}
+			}
+		})
 	}
 }

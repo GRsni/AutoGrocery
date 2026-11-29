@@ -120,8 +120,11 @@ func condenseText(raw OCRResponse) *OCRResponse {
 			if math.Abs(float64(nextUpperLeft[1]-newBB[1][1])) < constants.OCRSameLineVerticalThresholdPixels {
 				textsToCombine = append(textsToCombine, nextLine.Text)
 				confidences = append(confidences, nextLine.Confidence)
-				newBB[1] = nextLine.BoundingBox[1]
-				newBB[2] = nextLine.BoundingBox[2]
+				// Only update bounding box corners if they exist (4-corner format)
+				if len(nextLine.BoundingBox) >= 3 && len(newBB) >= 3 {
+					newBB[1] = nextLine.BoundingBox[1]
+					newBB[2] = nextLine.BoundingBox[2]
+				}
 				i = nextRow
 				continue
 			}

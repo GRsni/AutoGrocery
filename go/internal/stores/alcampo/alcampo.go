@@ -46,7 +46,10 @@ func GetTicketList(ctx context.Context, manager gm.Manager, existingEntries sh.E
 			continue
 		}
 
-		ticketDateComparison := existingEntries[len(existingEntries)-1].Date.Compare(ticketDate)
+		ticketDateComparison := 1 // default: assume existing entries are newer (stop processing)
+		if len(existingEntries) > 0 {
+			ticketDateComparison = existingEntries[len(existingEntries)-1].Date.Compare(ticketDate)
+		}
 		if ticketDateComparison > 0 {
 			slog.Debug("Last ticket is older than ticket found, exiting", "STORE", constants.ALCAMPO)
 			break
@@ -76,6 +79,9 @@ func GetTicketList(ctx context.Context, manager gm.Manager, existingEntries sh.E
 
 func getTicketInfo(m *gmail.Message) (time.Time, float64, error) {
 
+	if len(m.Payload.Headers) < 4 {
+		return time.Time{}, 0.0, fmt.Errorf("ticket subject has fewer than 4 headers: %d", len(m.Payload.Headers))
+	}
 	subject := strings.ToUpper(m.Payload.Headers[3].Value)
 	parts := strings.Split(subject, " ")
 	if len(parts) < 4 {
@@ -91,6 +97,9 @@ func getTicketInfo(m *gmail.Message) (time.Time, float64, error) {
 }
 
 func isValidRawTicket(text *ocr.OCRResponse) bool {
+	if text == nil || len(text.Lines) == 0 {
+		return false
+	}
 	firstLineParts := strings.Split(text.Lines[0].Text, " ")
 	_, goodMatch := flow.BestMatchFromStrings("ALCAMPO", firstLineParts, 0.9)
 
@@ -116,7 +125,7 @@ func getTicketItems(lines []ocr.OCRLine, knownItems flow.StoreItems, subjectTota
 
 	for i := TicketHeaderRows; i < len(lines); i++ {
 		line := lines[i]
-		if strings.Contains(line.Text, "TOT ") && strings.Contains(lines[i+1].Text, "TARJETA ") {
+		if strings.Contains(line.Text, "TOT ") && i+1 < len(lines) && strings.Contains(lines[i+1].Text, "TARJETA ") {
 			slog.Info("Reached end of ticket, searching total", "STORE", constants.ALCAMPO)
 			totTotalString, _ := strings.CutPrefix(line.Text, "TOT ")
 			totTotal := utils.ParsePrice(strings.Replace(totTotalString, " ", ".", 1))

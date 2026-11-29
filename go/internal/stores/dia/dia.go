@@ -345,10 +345,15 @@ func GetTicketList(ctx context.Context, page *rod.Page, existingEntries sh.Entri
 			slog.Debug("Skipping malformed ticket card", "ERROR", errTicketDetails, "STORE", constants.DIA)
 			continue // skip this card, don't abort the whole run
 		}
-		ticketDateComparison := existingEntries[len(existingEntries)-1].Date.Compare(ticketDate)
-		if ticketDateComparison > 0 {
-			slog.Debug("Last ticket is older than ticket found, exiting", "STORE", constants.DIA)
-			break
+
+		// Compare date against last existing entry to stop at older tickets.
+		// If no existing entries exist, process all tickets.
+		if len(existingEntries) > 0 {
+			ticketDateComparison := existingEntries[len(existingEntries)-1].Date.Compare(ticketDate)
+			if ticketDateComparison > 0 {
+				slog.Debug("Last ticket is older than ticket found, exiting", "STORE", constants.DIA)
+				break
+			}
 		}
 
 		ticketId, err := getTicketId(ticketElement, page)
