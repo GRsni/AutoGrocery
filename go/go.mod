@@ -1,8 +1,9 @@
 module autoGrocery
 
-go 1.26.0
+go 1.27.0
 
 require (
+	github.com/adrg/strutil v0.3.1
 	github.com/go-rod/rod v0.116.2
 	github.com/go-rod/stealth v0.4.9
 	github.com/ledongthuc/pdf v0.0.0-20250511090121-5959a4027728
@@ -22,7 +23,6 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/googleapis/enterprise-certificate-proxy v0.3.16 // indirect
 	github.com/googleapis/gax-go/v2 v2.22.0 // indirect
-	github.com/sahilm/fuzzy v0.1.3 // indirect
 	github.com/ysmood/fetchup v0.2.3 // indirect
 	github.com/ysmood/goob v0.4.0 // indirect
 	github.com/ysmood/got v0.40.0 // indirect

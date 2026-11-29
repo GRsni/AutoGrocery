@@ -3,12 +3,14 @@ package utils
 import (
 	"autoGrocery/pkg/constants"
 	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"math"
 	"math/rand"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const epsilon = 1e-5
@@ -96,4 +98,30 @@ func StringToDate(input string) time.Time {
 // Use this in browser automation to avoid rate-limiting or bot detection.
 func HumanDelay() {
 	time.Sleep(time.Duration(600+rand.Intn(600)) * time.Millisecond)
+}
+
+func GenerateFakeTicketId(date time.Time, total float64) string {
+	return date.Format("2006-01-02") + "-" + strconv.FormatFloat(ToFixed(total, 2), 'f', -1, 64)
+}
+
+// normalize: uppercase, drop punctuation except "/", collapse whitespace
+func Normalize(s string) string {
+	s = strings.ToUpper(s)
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '/' {
+			return r
+		}
+		return ' ' // dots, commas, etc. become spaces
+	}, s)
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func HashString(s string, length int) string {
+	hash := fnv.New64()
+	hash.Write([]byte(s))
+	hashed := strconv.FormatUint(hash.Sum64(), 16)
+	if length > 0 {
+		return hashed[:len(hashed)-length]
+	}
+	return hashed
 }

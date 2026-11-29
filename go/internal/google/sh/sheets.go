@@ -39,6 +39,12 @@ type Entry struct {
 	Items    Items
 }
 
+type Entries []Entry
+
+type Findable interface {
+	ContainsId(id string) int
+}
+
 type UploadableEntry interface {
 	EntryToStr() string
 	ToValueRange() *sheets.ValueRange
@@ -69,6 +75,15 @@ func (entry Entry) ToValueRange() (*sheets.ValueRange, error) {
 	valRange := sheets.ValueRange{MajorDimension: "ROWS", Values: values}
 
 	return &valRange, nil
+}
+
+func (entries Entries) ContainsId(id string) int {
+	for i, entry := range entries {
+		if entry.Id == id {
+			return i
+		}
+	}
+	return -1
 }
 
 type ValuesGetCall interface {
@@ -301,13 +316,15 @@ func GetLastWrittenRowIndex(entries []Entry) int {
 	return lastRow
 }
 
-func GetLastEntryForStore(tickets []Entry, shopName string) *Entry {
-	for in := len(tickets) - 1; in >= 0; in-- {
-		if tickets[in].Store == shopName {
-			return &tickets[in]
+func GetAllStoreEntries(allEntries []Entry, storeName string) []Entry {
+	entries := make([]Entry, 0)
+	for _, entry := range allEntries {
+		if entry.Store == storeName {
+			entries = append(entries, entry)
 		}
 	}
-	return nil
+
+	return entries
 }
 
 func WriteSingleTicketToSheet(manager Manager, valueRange *sheets.ValueRange, firstRow int) int {
@@ -371,7 +388,7 @@ func WriteAllTickets(manager Manager, entries []Entry) error {
 			Range: &sheets.GridRange{
 				SheetId:          manager.sheetId,
 				StartRowIndex:    HeaderSize,
-				EndRowIndex:      200,
+				EndRowIndex:      300,
 				StartColumnIndex: 0,
 				EndColumnIndex:   2,
 			}},

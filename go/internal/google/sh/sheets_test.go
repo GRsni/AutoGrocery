@@ -182,7 +182,7 @@ func TestGetLastEntryForStore(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := GetLastEntryForStore(tt.tickets, tt.shop)
+			got := GetAllStoreEntries(tt.tickets, tt.shop)
 			if tt.wantRow == -1 && got != nil {
 				t.Errorf("Ticket = %v, want nil", got)
 			}
@@ -1275,7 +1275,7 @@ func TestGetLastEntryForStore_Fields(t *testing.T) {
 		{Store: "MERCADONA", Date: d(3), Id: "M002", FirstRow: 11, LastRow: 15, Total: 89.99},
 	}
 
-	got := GetLastEntryForStore(tickets, "MERCADONA")
+	got := GetAllStoreEntries(tickets, "MERCADONA")
 	if got == nil {
 		t.Fatal("got nil, want entry")
 	}

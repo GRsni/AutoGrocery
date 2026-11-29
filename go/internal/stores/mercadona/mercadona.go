@@ -22,37 +22,39 @@ import (
 const GmailLabelId = "Label_2031551581397134603"
 const TicketHeaderRows = 7
 
-func GetTicketList(ctx context.Context, manager gm.Manager, lastEntryToCompare sh.Entry, excludedIds []string) []internal.Ticket {
+func GetTicketList(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excludedIds []string) []internal.Ticket {
 	tickets := make([]internal.Ticket, 0)
 
 	messages := gm.GetMessagesFromLabel(ctx, manager, GmailLabelId)
 
 	for _, message := range messages {
+		ticketId := getTicketId(message)
+		if slices.Contains(excludedIds, ticketId) {
+			slog.Info("Found excluded ticket, discarding", "ID", ticketId, "STORE", constants.MERCADONA)
+			continue
+		}
+		storedEntryIndex := existingEntries.ContainsId(ticketId)
+		if storedEntryIndex != -1 {
+			slog.Info("Ticket is already stored in datastore, skipping", "ID", ticketId, "STORE", constants.MERCADONA)
+			continue
+		}
+
 		ticketDate, err := getDateFromTicket(message)
 		if err != nil {
 			slog.Warn("Unable to get date from ticket filename, skipping", "ERROR", err)
 			continue
 		}
-		ticketDateComparison := lastEntryToCompare.Date.Compare(ticketDate)
+
+		ticketDateComparison := existingEntries[len(existingEntries)-1].Date.Compare(ticketDate)
 		if ticketDateComparison > 0 {
-			slog.Debug("Last ticket is older than ticket found, exiting", "STORE", constants.MERCADONA)
+			slog.Debug("Last ticket is older than ticket found, exiting", "STORE", constants.CARREFOUR)
 			break
 		}
-		ticketTotal := getTicketTotal(message)
-		if ticketDateComparison == 0 && utils.FloatsEqual(ticketTotal, lastEntryToCompare.Total) {
-			slog.Info("New ticket found has same date and total as last stored ticket, discarding", "DATE", ticketDate, "TOTAL", ticketTotal)
-			continue
-		}
 
-		id := getTicketId(message)
-		if slices.Contains(excludedIds, id) {
-			slog.Info("Found excluded ticket, discarding", "ID", id)
-			continue
-		}
-		ticket := getTicketDetails(ctx, manager, message, ticketDate, id, ticketTotal)
+		ticketTotal := getTicketTotal(message)
+		ticket := getTicketDetails(ctx, manager, message, ticketDate, ticketId, ticketTotal)
 		if ticket != nil {
 			tickets = append(tickets, *ticket)
-			slog.Info(ticket.TicketToStr())
 		}
 
 	}

@@ -23,7 +23,7 @@ COOKIES_FILE = (
 LOGIN_URL = "https://www.dia.es/login"
 PROJECT_ROOT = Path(__file__).parent.parent
 MAX_COOKIES_AGE = 55
-HEADLESS = False
+HEADLESS = True
 
 
 def load_credentials() -> dict[str]:

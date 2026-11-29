@@ -10,7 +10,8 @@ import (
 type Excluded struct {
 	DiaIDs       []string `json:"dia"`
 	CarrefourIds []string `json:"carrefour"`
-	MercadonaIds    []string `json:"mercadona"`
+	MercadonaIds []string `json:"mercadona"`
+	AlcampoIds   []string `json:"alcampo"`
 }
 
 func LoadExcluded(excludedPath string) (Excluded, error) {

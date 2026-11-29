@@ -2,9 +2,9 @@ package main
 
 import (
 	"autoGrocery/internal"
+	"autoGrocery/internal/flow"
 	"autoGrocery/internal/google/gm"
 	"autoGrocery/internal/google/sh"
-	"autoGrocery/internal/ocr"
 	"autoGrocery/internal/stores/alcampo"
 	"autoGrocery/internal/stores/carrefour"
 	"autoGrocery/internal/stores/dia"
@@ -37,7 +37,7 @@ const CredsFilePath = "config/credentials/secrets.json"
 const TokenFilePath = "config/credentials/token.json"
 const CookiesPath = "config/credentials/cookies-www-dia-es.txt"
 const SheetReadRange = "A2:F300"
-const debugImagesPath = "./images/debug/"
+const knownItemsPath = "config/known-items.json"
 
 func setupLogger() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
@@ -62,6 +62,11 @@ func main() {
 	currentTime := parseCurrentTimeOverride(startDate)
 
 	storesToFetch := parseStoreOverride(stores)
+
+	items, err := flow.LoadKnownStoreItems(knownItemsPath)
+	if err != nil {
+		slog.Warn("Unable to load known store items", "ERROR", err)
+	}
 
 	currentYear, currentMonth, currentDay := currentTime.Date()
 	slog.Info(fmt.Sprintf("Current date: %d %s %d", currentYear, constants.FromTimeMonth(currentMonth), currentDay))
@@ -89,7 +94,7 @@ func main() {
 		slog.Info(fmt.Sprintf("Fetched %d tickets for %v %v %v", len(ticketsFromSheet), currentYear, constants.FromTimeMonth(currentMonth), currentDay))
 	}
 
-	newTicketsMap := getAllTicketsFromStores(ctx, gmailManager, ticketsFromSheet, firstOfMonth, storesToFetch)
+	newTicketsMap := getAllTicketsFromStores(ctx, gmailManager, ticketsFromSheet, firstOfMonth, storesToFetch, items)
 
 	newTicketsList := CombineTickets(newTicketsMap)
 
@@ -127,23 +132,23 @@ func parseCurrentTimeOverride(startDate *string) time.Time {
 
 func parseStoreOverride(stores *string) []string {
 	if *stores == "" {
-		return constants.Stores
+		return constants.AllStores
 	}
 
-	storeOverride := make([]string, 0)
+	storeList := make([]string, 0)
 	parsedStores := strings.SplitSeq(strings.TrimSpace(*stores), ",")
 	for store := range parsedStores {
-		if slices.Contains(constants.Stores, store) {
-			storeOverride = append(storeOverride, store)
+		if slices.Contains(constants.DigitalStores, store) {
+			storeList = append(storeList, store)
 		}
 		if store == "OCR" {
-			storeOverride = append(storeOverride, constants.OCRStores...)
+			storeList = append(storeList, constants.OCRStores...)
 		}
 	}
-	if len(storeOverride) > 0 {
-		return storeOverride
+	if len(storeList) > 0 {
+		return storeList
 	}
-	return constants.Stores
+	return constants.AllStores
 }
 
 func getSheetName(currentYear int, currentMonth time.Month) string {
@@ -163,7 +168,7 @@ func uploadNewTickets(newEntryList []sh.Entry, sheetsManager sh.Manager) {
 	}
 }
 
-func getAllTicketsFromStores(ctx context.Context, gmManager gm.Manager, sheetEntries []sh.Entry, firstOfMonth time.Time, storesToFetch []string) map[string][]internal.Ticket {
+func getAllTicketsFromStores(ctx context.Context, gmManager gm.Manager, sheetEntries []sh.Entry, firstOfMonth time.Time, storesToFetch []string, knownItems flow.Stores) map[string][]internal.Ticket {
 	allTickets := make(map[string][]internal.Ticket)
 
 	excluded, errLoadExcluded := internal.LoadExcluded("config/excluded.json")
@@ -185,10 +190,10 @@ func getAllTicketsFromStores(ctx context.Context, gmManager gm.Manager, sheetEnt
 				return
 			default:
 			}
-			lastEntryFromSheets := sh.GetLastEntryForStore(sheetEntries, store)
-			lastEntryToCompare := getLastEntryToCompare(lastEntryFromSheets, store, firstOfMonth)
+			lastEntryFromSheets := sh.GetAllStoreEntries(sheetEntries, store)
+			existingEntries := getexistingEntries(lastEntryFromSheets, store, firstOfMonth)
 
-			newFoundTickets := getTicketsForStore(ctx, gmManager, store, lastEntryToCompare, excluded)
+			newFoundTickets := getTicketsForStore(ctx, gmManager, store, existingEntries, excluded, knownItems)
 			results <- map[string][]internal.Ticket{store: newFoundTickets}
 		}(store)
 	}
@@ -205,40 +210,41 @@ func getAllTicketsFromStores(ctx context.Context, gmManager gm.Manager, sheetEnt
 	return allTickets
 }
 
-func getLastEntryToCompare(lastEntryFromSheets *sh.Entry, store string, firstOfMonth time.Time) sh.Entry {
-	if lastEntryFromSheets == nil {
+func getexistingEntries(allEntries []sh.Entry, store string, firstOfMonth time.Time) []sh.Entry {
+	if allEntries == nil || len(allEntries) == 0 {
 		slog.Info("No last ticket found for store, using first of month date", "STORE", store, "DATE", firstOfMonth)
-		return sh.Entry{Date: firstOfMonth, Total: 0}
+		fakeEntry := sh.Entry{Id: "FAKE", Date: firstOfMonth, Total: 0}
+		return []sh.Entry{fakeEntry}
 	}
 
-	slog.Info("Last ticket found for store, using entry date", "STORE", store, "DATE", lastEntryFromSheets.Date)
-	return *lastEntryFromSheets
+	slog.Info("Last ticket found for store, using all entries", "STORE", store)
+	return allEntries
 }
 
-func getTicketsForStore(ctx context.Context, gmManager gm.Manager, store string, lastEntryToCompare sh.Entry, excluded internal.Excluded) []internal.Ticket {
+func getTicketsForStore(ctx context.Context, gmManager gm.Manager, store string, existingEntries []sh.Entry, excluded internal.Excluded, knownItems flow.Stores) []internal.Ticket {
 	var newFoundTickets []internal.Ticket
 	switch store {
 	case constants.MERCADONA:
-		newFoundTickets = getMercadonaTickets(ctx, gmManager, lastEntryToCompare, excluded)
+		newFoundTickets = getMercadonaTickets(ctx, gmManager, existingEntries, excluded)
 	case constants.DIA:
-		newFoundTickets = getDiaTickets(ctx, lastEntryToCompare, excluded)
+		newFoundTickets = getDiaTickets(ctx, existingEntries, excluded)
 	case constants.CARREFOUR:
-		newFoundTickets = getCarrefourTickets(ctx, gmManager, lastEntryToCompare, excluded)
+		newFoundTickets = getCarrefourTickets(ctx, gmManager, existingEntries, excluded)
 	case constants.ALCAMPO:
-		newFoundTickets = getAlcampoTickets(ctx, gmManager, lastEntryToCompare)
-	case constants.RODAL_CASH, constants.SUPER_CARMELA:
-		newFoundTickets = getOCRTickets(ctx, gmManager, lastEntryToCompare, excluded)
+		newFoundTickets = getAlcampoTickets(ctx, gmManager, existingEntries, excluded, knownItems[store])
+	case constants.RODAL_CASH, constants.SUPER_CARMELA, constants.CARNICERIA:
+		newFoundTickets = getOCRTickets(ctx, gmManager, existingEntries, excluded)
 	}
 	slog.Info("Found new tickets", "TICKETS", len(newFoundTickets), "STORE", store)
 	return newFoundTickets
 }
 
-func getMercadonaTickets(ctx context.Context, manager gm.Manager, lastEntryToCompare sh.Entry, excluded internal.Excluded) []internal.Ticket {
-	tickets := mercadona.GetTicketList(ctx, manager, lastEntryToCompare, excluded.MercadonaIds)
+func getMercadonaTickets(ctx context.Context, manager gm.Manager, existingEntries []sh.Entry, excluded internal.Excluded) []internal.Ticket {
+	tickets := mercadona.GetTicketList(ctx, manager, existingEntries, excluded.MercadonaIds)
 	return tickets
 }
 
-func getDiaTickets(ctx context.Context, lastEntryToCompare sh.Entry, excluded internal.Excluded) []internal.Ticket {
+func getDiaTickets(ctx context.Context, existingEntries sh.Entries, excluded internal.Excluded) []internal.Ticket {
 	page, cleanup, err := dia.LoginToDia(ctx, CredsFilePath, CookiesPath)
 	if err != nil {
 		slog.Warn("Unable to fetch tickets from DIA", "ERROR", err)
@@ -247,53 +253,43 @@ func getDiaTickets(ctx context.Context, lastEntryToCompare sh.Entry, excluded in
 		}
 		return []internal.Ticket{}
 	}
-	newDiaTickets := dia.GetTicketList(ctx, page, lastEntryToCompare, excluded.DiaIDs)
+	newDiaTickets := dia.GetTicketList(ctx, page, existingEntries, excluded.DiaIDs)
 	cleanup()
 	page.Close()
 	return newDiaTickets
 }
 
-func getCarrefourTickets(ctx context.Context, manager gm.Manager, lastEntryToCompare sh.Entry, excluded internal.Excluded) []internal.Ticket {
+func getCarrefourTickets(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excluded internal.Excluded) []internal.Ticket {
 	page, cleanup, err := carrefour.LoginToCarrefour(ctx, manager, CredsFilePath)
 	if err != nil {
 		cleanup()
 		return []internal.Ticket{}
 	}
-	newTickets := carrefour.GetTicketList(page, lastEntryToCompare, excluded.CarrefourIds)
+	newTickets := carrefour.GetTicketList(page, existingEntries, excluded.CarrefourIds)
 	cleanup()
 	page.Close()
 	return newTickets
 }
 
-func getAlcampoTickets(ctx context.Context, manager gm.Manager, lastEntryToCompare sh.Entry) []internal.Ticket {
-	tickets := alcampo.GetTicketList(ctx, manager, lastEntryToCompare)
+func getAlcampoTickets(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excluded internal.Excluded, knownItems flow.StoreItems) []internal.Ticket {
+	tickets := alcampo.GetTicketList(ctx, manager, existingEntries, excluded.AlcampoIds, knownItems)
 	return tickets
 }
 
-func getRodalTickets(ctx context.Context, manager gm.Manager, lastEntryToCompare sh.Entry, excluded internal.Excluded) []internal.Ticket {
+func getRodalTickets(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excluded internal.Excluded) []internal.Ticket {
 
 	return nil
 }
 
-func getCarmelaTickets(ctx context.Context, manager gm.Manager, lastEntryToCompare sh.Entry, excluded internal.Excluded) []internal.Ticket {
+func getCarmelaTickets(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excluded internal.Excluded) []internal.Ticket {
 
 	return nil
 }
 
-func getOCRTickets(ctx context.Context, manager gm.Manager, lastEntryToCompare sh.Entry, excluded internal.Excluded) []internal.Ticket {
-	var TicketsLabel = "Label_6287387637106545804"
-	messages := gm.GetMessagesFromLabel(ctx, manager, TicketsLabel)
-	for _, message := range messages {
+func getOCRTickets(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excluded internal.Excluded) []internal.Ticket {
 
-		fmt.Println(gm.GetMessageSubject(*message))
-		attach := gm.GetAttachmentFromMessage(ctx, manager, message.Id, message.Payload.Parts[1].Body.AttachmentId)
-
-		fmt.Println(ocr.ReadText(attach))
-	}
 	return nil
 }
-
-// func getOCRFiles(ctx context.Context, manager gm.Manager) [string]
 
 func CombineTickets(allTickets map[string][]internal.Ticket) []internal.Ticket {
 	ticketList := make([]internal.Ticket, 0)

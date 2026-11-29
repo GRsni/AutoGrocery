@@ -70,10 +70,10 @@ func TestParseCurrentTimeOverride_EdgeOfYear(t *testing.T) {
 func TestParseStoreOverride_Empty(t *testing.T) {
 	stores := ""
 	result := parseStoreOverride(&stores)
-	if len(result) != len(constants.Stores) {
+	if len(result) != len(constants.DigitalStores) {
 		t.Errorf("parseStoreOverride(\"\") = %v, expected all stores", result)
 	}
-	for i, store := range constants.Stores {
+	for i, store := range constants.DigitalStores {
 		if result[i] != store {
 			t.Errorf("parseStoreOverride(\"\")[%d] = %q, want %q", i, result[i], store)
 		}
@@ -100,7 +100,7 @@ func TestParseStoreOverride_InvalidStoreIgnored(t *testing.T) {
 	stores := "INVALID_STORE"
 	result := parseStoreOverride(&stores)
 	// Invalid store should fall back to default
-	if len(result) != len(constants.Stores) {
+	if len(result) != len(constants.DigitalStores) {
 		t.Errorf("parseStoreOverride(%q) = %v, expected fallback to all stores", stores, result)
 	}
 }
@@ -131,7 +131,7 @@ func TestParseStoreOverride_AllInvalid(t *testing.T) {
 	stores := "INVALID1,INVALID2"
 	result := parseStoreOverride(&stores)
 	// Should fall back to default stores
-	if len(result) != len(constants.Stores) {
+	if len(result) != len(constants.DigitalStores) {
 		t.Errorf("parseStoreOverride(%q) = %v, expected fallback to all stores", stores, result)
 	}
 }

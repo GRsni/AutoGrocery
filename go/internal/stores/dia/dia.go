@@ -307,10 +307,10 @@ func LoginToDia(ctx context.Context, credentialsPath string, cookiesPath string)
 	return page, cleanup, nil
 }
 
-func GetTicketList(ctx context.Context, page *rod.Page, lastEntryToCompare sh.Entry, excludedIds []string) []internal.Ticket {
+func GetTicketList(ctx context.Context, page *rod.Page, existingEntries sh.Entries, excludedIds []string) []internal.Ticket {
 	ticketLisFound, ticketListLink, err := page.Has(SelectorTicketListLink)
 	if err != nil {
-		slog.Debug("Error finding ticket list link", "ERROR", err)
+		slog.Debug("Error finding ticket list link", "ERROR", err, "STORE", constants.DIA)
 		return nil
 	}
 	if !ticketLisFound {
@@ -328,7 +328,7 @@ func GetTicketList(ctx context.Context, page *rod.Page, lastEntryToCompare sh.En
 
 	ticketElements, err := page.Elements(SelectorTicketCard)
 	if err != nil {
-		slog.Debug("Error finding ticket list items", "ERROR", err)
+		slog.Debug("Error finding ticket list items", "ERROR", err, "STORE", constants.DIA)
 		return nil
 	}
 	tickets := make([]internal.Ticket, 0)
@@ -340,40 +340,45 @@ func GetTicketList(ctx context.Context, page *rod.Page, lastEntryToCompare sh.En
 		default:
 		}
 
-		text, _ := ticketElement.Text()
-		ticketDate, ticketTotal, errTicketDetails := getDateAndTotal(text)
+		ticketDate, ticketTotal, errTicketDetails := getDateAndTotal(ticketElement)
 		if errTicketDetails != nil {
-			slog.Debug("Skipping malformed ticket card", "ERROR", errTicketDetails)
+			slog.Debug("Skipping malformed ticket card", "ERROR", errTicketDetails, "STORE", constants.DIA)
 			continue // skip this card, don't abort the whole run
 		}
-		ticketDateComparison := lastEntryToCompare.Date.Compare(ticketDate)
+		ticketDateComparison := existingEntries[len(existingEntries)-1].Date.Compare(ticketDate)
 		if ticketDateComparison > 0 {
 			slog.Debug("Last ticket is older than ticket found, exiting", "STORE", constants.DIA)
 			break
 		}
-		if ticketDateComparison == 0 && utils.FloatsEqual(ticketTotal, lastEntryToCompare.Total) {
-			slog.Info("New ticket found has same date and total as last stored ticket, discarding", "DATE", ticketDate, "TOTAL", ticketTotal)
+
+		ticketId, err := getTicketId(ticketElement, page)
+		if err != nil {
+			slog.Info("Unable to parse ticket id, skipping", "ERROR", err, "STORE", constants.DIA)
+		}
+
+		if slices.Contains(excludedIds, ticketId) {
+			slog.Info("Found excluded ticket, discarding", "ID", ticketId, "STORE", constants.MERCADONA)
 			continue
 		}
-		ticket := getTicketDetails(ticketElement, page, ticketDate, ticketTotal)
+		storedEntryIndex := existingEntries.ContainsId(ticketId)
+		if storedEntryIndex != -1 {
+			slog.Info("Ticket is already stored in datastore, skipping", "ID", ticketId, "STORE", constants.MERCADONA)
+			continue
+		}
+		ticket := getTicketDetails(ticketElement, page, ticketDate, ticketTotal, ticketId)
 		if ticket != nil {
-			if ticket.IsExcluded(excludedIds) {
-				slog.Info("Found excluded ticket, discarding", "ID", ticket.Id, "STORE", constants.DIA)
-				continue
-			}
 			tickets = append(tickets, *ticket)
-			slog.Debug(ticket.TicketToStr())
 		}
 
 	}
 	return tickets
 }
 
-func getTicketDetails(ticketElement *rod.Element, page *rod.Page, date time.Time, ticketTotal float64) *internal.Ticket {
+func getTicketId(ticketElement *rod.Element, page *rod.Page) (string, error) {
 	ticketBtnFound, ticketBtn, err := ticketElement.Has(SelectorTicketActionButton)
 	if err != nil {
-		slog.Debug("Cannot find ticket button, skipping", "ERROR", err)
-		return nil
+		slog.Debug(", skipping", "ERROR", err, "STORE", constants.DIA)
+		return "", fmt.Errorf("cannot find ticket button when fetching id: %v", err)
 	}
 	if ticketBtnFound {
 		ticketBtn.Hover()
@@ -389,13 +394,36 @@ func getTicketDetails(ticketElement *rod.Element, page *rod.Page, date time.Time
 	ticketId, err := page.MustElement(SelectorTicketId).Text()
 	if err != nil {
 		slog.Debug("Cannot find ticket id, skipping", "STORE", constants.DIA)
-		return nil
+		return "", fmt.Errorf("cannot find ticket id; %v", err)
 	}
 	ticketId = strings.Replace(ticketId, "Factura simplificada Nº ", "", 1)
 
+	closeTicketModal(page)
+
+	utils.HumanDelay()
+	return ticketId, nil
+}
+
+func getTicketDetails(ticketElement *rod.Element, page *rod.Page, date time.Time, ticketTotal float64, ticketId string) *internal.Ticket {
+	ticketBtnFound, ticketBtn, err := ticketElement.Has(SelectorTicketActionButton)
+	if err != nil {
+		slog.Debug("Cannot find ticket button, skipping", "ERROR", err, "STORE", constants.DIA)
+		return nil
+	}
+	if ticketBtnFound {
+		ticketBtn.Hover()
+		utils.HumanDelay()
+		ticketBtn.MustClick()
+
+		utils.HumanDelay()
+		slog.Debug("✓ Ticket button clicked", "STORE", constants.DIA)
+	} else {
+		slog.Debug("Ticket button not found", "STORE", constants.DIA)
+	}
+
 	items, err := getItemList(page)
 	if err != nil {
-		slog.Debug("Error while trying to get ticket items", "TICKET", ticketId, "ERROR", err)
+		slog.Debug("Error while trying to get ticket items", "TICKET", ticketId, "ERROR", err, "STORE", constants.DIA)
 	}
 
 	if !items.IsTotalValid(ticketTotal) {
@@ -410,14 +438,14 @@ func getTicketDetails(ticketElement *rod.Element, page *rod.Page, date time.Time
 	return &internal.Ticket{Id: ticketId, Total: ticketTotal, Items: items, Date: date, Store: constants.DIA}
 }
 
-func getDateAndTotal(ticketString string) (extractedDate time.Time, ticketTotal float64, err error) {
-	textLines := strings.Split(ticketString, "\n")
+func getDateAndTotal(ticketElement *rod.Element) (extractedDate time.Time, ticketTotal float64, err error) {
+	textLines := strings.Split(ticketElement.MustText(), "\n")
 	if len(textLines) <= 1 {
 		return time.Unix(0, 0), 0.0, fmt.Errorf("ticket string doesn't have enough lines")
 	}
 	extractedDate, err = time.Parse(constants.TicketDateFormat, strings.TrimSpace(textLines[1]))
 	if err != nil {
-		slog.Debug("Error parsing date", "ERROR", err)
+		slog.Debug("Error parsing date", "ERROR", err, "STORE", constants.DIA)
 		return
 	}
 	total := utils.ParsePrice(textLines[2])
@@ -427,7 +455,7 @@ func getDateAndTotal(ticketString string) (extractedDate time.Time, ticketTotal 
 func getItemList(page *rod.Page) (internal.Items, error) {
 	rows, err := page.Elements(SelectorProductRow)
 	if err != nil {
-		slog.Debug("Error while trying to find item row element", "ERROR", err)
+		slog.Debug("Error while trying to find item row element", "ERROR", err, "STORE", constants.DIA)
 		return nil, err
 	}
 	items := make([]internal.Item, 0, 1)
@@ -457,7 +485,7 @@ func getItemList(page *rod.Page) (internal.Items, error) {
 func getItemName(element *rod.Element) string {
 	itemName, err := element.MustElement(SelectorProductName).Text()
 	if err != nil {
-		slog.Debug("Error while trying to find item name element", "ERROR", err)
+		slog.Debug("Error while trying to find item name element", "ERROR", err, "STORE", constants.DIA)
 		return ""
 	}
 	return itemName
@@ -528,7 +556,7 @@ func getDiscount(element *rod.Element) float64 {
 	if !hasDiscount {
 		return 0.0
 	}
-	slog.Debug("Item discount found")
+	slog.Debug("Item discount found", "STORE", constants.DIA)
 	parsedDiscountStr, err := itemDiscount.Text()
 	if err != nil {
 		slog.Error("Error while trying to get discount from item discount", "ERROR", err, "STORE", constants.DIA)
@@ -546,15 +574,15 @@ func isTotalCorrect(qty float64, pricePer float64, totalFound float64) bool {
 func closeTicketModal(page *rod.Page) {
 	el, err := page.Element(SelectorCloseModal)
 	if err != nil {
-		slog.Warn("close button not found", "ERROR", err)
+		slog.Warn("close button not found", "ERROR", err, "STORE", constants.DIA)
 		return
 	}
 
 	// Timeout turns the infinite WaitInteractable loop into an error
 	if err := el.Timeout(2*time.Second).Click(proto.InputMouseButtonLeft, 1); err != nil {
-		slog.Debug("native click failed, using JS click", "ERROR", err)
+		slog.Debug("native click failed, using JS click", "STORE", constants.DIA)
 		if _, err := el.Eval(`() => this.click()`); err != nil {
-			slog.Warn("JS click failed", "ERROR", err)
+			slog.Warn("JS click failed", "ERROR", err, "STORE", constants.DIA)
 		}
 	}
 }

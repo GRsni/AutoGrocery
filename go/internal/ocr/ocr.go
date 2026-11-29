@@ -127,10 +127,11 @@ func condenseText(raw OCRResponse) *OCRResponse {
 			}
 			break
 		}
-		combinedText := strings.ToUpper(strings.Join(textsToCombine, " "))
+		combinedText := strings.Join(textsToCombine, " ")
+		normalized := utils.Normalize(combinedText)
 		averageConfidence := utils.Average(confidences)
 
-		condensed.Lines = append(condensed.Lines, OCRLine{Text: combinedText, Confidence: averageConfidence, BoundingBox: newBB})
+		condensed.Lines = append(condensed.Lines, OCRLine{Text: normalized, Confidence: averageConfidence, BoundingBox: newBB})
 	}
 
 	return &condensed

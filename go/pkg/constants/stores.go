@@ -10,7 +10,9 @@ const CHINO = "CHINO"
 const CARNICERIA = "CARNICERIA"
 const FRUTERIA = "FRUTERÍA"
 
-var OCRStores = []string{RODAL_CASH, ALCAMPO, SUPER_CARMELA}
-var Stores = []string{MERCADONA, DIA, CARREFOUR}
+var OCRStores = []string{RODAL_CASH, ALCAMPO, SUPER_CARMELA, CARNICERIA}
+var DigitalStores = []string{MERCADONA, DIA, CARREFOUR}
+var AllStores = append(OCRStores, DigitalStores...)
 
 const TicketDateFormat = "02/01/2006"
+const GmailTicketDateFormat = "02/01/06"

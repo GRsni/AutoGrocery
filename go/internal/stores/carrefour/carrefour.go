@@ -13,7 +13,6 @@ import (
 	"os"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -175,8 +174,20 @@ func LoginToCarrefour(ctx context.Context, manager gm.Manager, credsPath string)
 	slog.Debug("Entered user details, waiting for 2FA email", "STORE", constants.CARREFOUR)
 
 	handle2FA(ctx, manager, page)
+	utils.HumanDelay()
+	slog.Debug("Entered 2FA code, logging in", "STORE", constants.CARREFOUR)
 
-	page.MustElement(SelectorAccountMenuLogged).MustClick()
+	hasAccountMenuBtn, accountMenu, err := page.Has(SelectorAccountMenuLogged)
+	if err != nil {
+		return nil, cleanup, fmt.Errorf("unable to find account menu button: %v", err)
+	}
+	if hasAccountMenuBtn {
+		accountMenu.MustClick()
+	} else {
+		slog.Debug("Manually pressed account button", "STORE", constants.CARREFOUR)
+		page.Mouse.MustMoveTo(1106, 35)
+		page.Mouse.MustClick("left")
+	}
 	page.MustWaitStable().MustWaitIdle()
 	utils.HumanDelay()
 	page.MustElement(SelectorAreaPrivadaLink).MustClick()
@@ -212,8 +223,10 @@ func handle2FA(ctx context.Context, manager gm.Manager, page *rod.Page) {
 	}
 	page.Keyboard.MustType(keys...)
 	page.Timeout(3 * time.Second).MustWaitIdle()
+	time.Sleep(2 * time.Second)
 	page.Mouse.MustMoveTo(900, 730).MustClick("left")
-	page.Timeout(6 * time.Second)
+	time.Sleep(2 * time.Second)
+	page.MustWaitLoad().MustWaitStable()
 }
 
 func TFAModalVisible(page *rod.Page) (bool, error) {
@@ -265,7 +278,7 @@ func get2FACode(ctx context.Context, manager gm.Manager) (string, error) {
 	}
 }
 
-func GetTicketList(page *rod.Page, lastEntryToCompare sh.Entry, excludedIds []string) []internal.Ticket {
+func GetTicketList(page *rod.Page, existingEntries sh.Entries, excludedIds []string) []internal.Ticket {
 
 	var totalRows, errGetRowsNumber = getNumberOfTickets(page)
 	if errGetRowsNumber != nil {
@@ -277,30 +290,34 @@ func GetTicketList(page *rod.Page, lastEntryToCompare sh.Entry, excludedIds []st
 		pageRows, errTicketList := page.Elements(SelectorTicketElem)
 		if errTicketList != nil {
 			slog.Debug("Error finding ticket list items", "ERROR", errTicketList, "STORE", constants.CARREFOUR)
-			return []internal.Ticket{} // consistent with Dia/Mercadona: empty slice, not nil
+			return []internal.Ticket{}
 		}
 		row := pageRows[i]
+
 		dateStr := strings.TrimSpace(row.MustElement(SelectorTicketDateField).MustText())
 		ticketDate, errParseDate := time.Parse(constants.TicketDateFormat, dateStr)
 		if errParseDate != nil {
 			slog.Warn("Unable to get ticket date", "ERROR", errParseDate, "STORE", constants.CARREFOUR)
 			continue
 		}
-		ticketDateComparison := lastEntryToCompare.Date.Compare(ticketDate)
-		if ticketDateComparison > 0 {
-			slog.Debug("Last ticket is older than ticket found, exiting", "STORE", constants.CARREFOUR)
-			break
-		}
-		ticketTotal := utils.ParsePrice(row.MustElement(SelectorTicketPriceField).MustText())
-		if ticketDateComparison == 0 && utils.FloatsEqual(ticketTotal, lastEntryToCompare.Total) {
-			slog.Info("New ticket found has same date and total as last stored ticket, discarding", "DATE", ticketDate, "TOTAL", ticketTotal, "STORE", constants.CARREFOUR)
-			continue
-		}
 
-		ticketId := getId(ticketDate, ticketTotal)
+		ticketTotal := utils.ParsePrice(row.MustElement(SelectorTicketPriceField).MustText())
+		ticketId := utils.GenerateFakeTicketId(ticketDate, ticketTotal)
 		if slices.Contains(excludedIds, ticketId) {
 			slog.Info("Found excluded ticket, discarding", "ID", ticketId, "STORE", constants.CARREFOUR)
 			continue
+		}
+
+		storedEntryIndex := existingEntries.ContainsId(ticketId)
+		if storedEntryIndex != -1 {
+			slog.Info("Ticket is already stored in datastore, skipping", "ID", ticketId, "STORE", constants.CARREFOUR)
+			continue
+		}
+
+		ticketDateComparison := existingEntries[len(existingEntries)-1].Date.Compare(ticketDate)
+		if ticketDateComparison > 0 {
+			slog.Debug("Last ticket is older than ticket found, exiting", "STORE", constants.CARREFOUR)
+			break
 		}
 
 		row.MustClick().MustWaitLoad()
@@ -310,7 +327,6 @@ func GetTicketList(page *rod.Page, lastEntryToCompare sh.Entry, excludedIds []st
 		ticket := getTicketDetails(page, ticketDate, ticketTotal)
 		if ticket != nil {
 			tickets = append(tickets, *ticket)
-			slog.Debug(ticket.TicketToStr())
 		}
 
 	}
@@ -362,7 +378,7 @@ func getTicketDetails(page *rod.Page, date time.Time, total float64) *internal.T
 		return nil
 	}
 	closeTicketPage(page)
-	return &internal.Ticket{Id: getId(date, total), Total: total, Items: items, Date: date, Store: constants.CARREFOUR}
+	return &internal.Ticket{Id: utils.GenerateFakeTicketId(date, total), Total: total, Items: items, Date: date, Store: constants.CARREFOUR}
 }
 
 func getTotalTicketDiscount(page *rod.Page) float64 {
@@ -410,8 +426,4 @@ func getItemList(page *rod.Page, hasShowMore bool) internal.Items {
 		items = append(items, internal.Item{Name: name, Amount: units, Price: pricePerUnit})
 	}
 	return items
-}
-
-func getId(date time.Time, total float64) string {
-	return date.Format("2006-01-02") + "-" + strconv.FormatFloat(total, 'f', -1, 64)
 }

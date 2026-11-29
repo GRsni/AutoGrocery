@@ -3,9 +3,13 @@ import easyocr
 from flask import Flask, request, jsonify
 import base64
 import numpy as np
+import torch
+import threading
 from PIL import Image
 import io
 import os
+
+MAX_SIDE = 1600
 
 app = Flask(__name__)
 
@@ -16,7 +20,15 @@ reader = easyocr.Reader(
     model_storage_directory=os.path.expanduser('~/.EasyOCR/model'),
     download_enabled=True
 )
+gpu_lock = threading.Lock() 
 print("EasyOCR loaded successfully!")
+
+def run_ocr(img, canvas):
+    with gpu_lock:
+        try:
+            return reader.readtext(img, canvas_size=canvas)
+        finally:
+            torch.cuda.empty_cache()
 
 @app.route('/health', methods=['GET'])
 def health():
@@ -35,12 +47,16 @@ def ocr():
         if not data or 'image' not in data:
             return jsonify({"error": "Missing 'image' field"}), 400
         
-        # Decode base64 image
-        image_bytes = base64.b64decode(data['image'])
-        image = Image.open(io.BytesIO(image_bytes)).convert('RGB')
-        
-        # Run OCR
-        results = reader.readtext(np.array(image))
+        image = Image.open(io.BytesIO(base64.b64decode(data['image']))).convert('RGB')
+        app.logger.info("OCR request, original size=%s", image.size)
+        image.thumbnail((MAX_SIDE, MAX_SIDE))   # in-place, keeps aspect ratio
+        arr = np.array(image)
+
+        try:
+            results = run_ocr(arr, canvas=1280)
+        except torch.cuda.OutOfMemoryError:
+            app.logger.warning("OOM, retrying smaller")
+            results = run_ocr(arr, canvas=800)
         
         # Extract text and confidence scores
         detected_text = " ".join([r[1] for r in results])
