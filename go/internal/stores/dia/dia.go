@@ -440,6 +440,12 @@ func getTicketDetails(ticketElement *rod.Element, page *rod.Page, date time.Time
 
 func getDateAndTotal(ticketElement *rod.Element) (extractedDate time.Time, ticketTotal float64, err error) {
 	textLines := strings.Split(ticketElement.MustText(), "\n")
+	return getDateAndTotalFromString(textLines)
+}
+
+// getDateAndTotalFromString parses date and total from split text lines.
+// Used internally by getDateAndTotal (which works with rod.Element) and directly in tests.
+func getDateAndTotalFromString(textLines []string) (extractedDate time.Time, ticketTotal float64, err error) {
 	if len(textLines) <= 1 {
 		return time.Unix(0, 0), 0.0, fmt.Errorf("ticket string doesn't have enough lines")
 	}

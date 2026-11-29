@@ -221,6 +221,15 @@ func getexistingEntries(allEntries []sh.Entry, store string, firstOfMonth time.T
 	return allEntries
 }
 
+// getLastEntryToCompare returns the entry to compare against when fetching new tickets.
+// If no existing entries exist, it returns a fake entry with firstOfMonth date and zero total.
+func getLastEntryToCompare(allEntries []sh.Entry, store string, firstOfMonth time.Time) sh.Entry {
+	if allEntries == nil || len(allEntries) == 0 {
+		return sh.Entry{Id: "FAKE", Date: firstOfMonth, Total: 0}
+	}
+	return allEntries[len(allEntries)-1]
+}
+
 func getTicketsForStore(ctx context.Context, gmManager gm.Manager, store string, existingEntries []sh.Entry, excluded internal.Excluded, knownItems flow.Stores) []internal.Ticket {
 	var newFoundTickets []internal.Ticket
 	switch store {

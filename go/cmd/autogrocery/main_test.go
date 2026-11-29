@@ -70,10 +70,10 @@ func TestParseCurrentTimeOverride_EdgeOfYear(t *testing.T) {
 func TestParseStoreOverride_Empty(t *testing.T) {
 	stores := ""
 	result := parseStoreOverride(&stores)
-	if len(result) != len(constants.DigitalStores) {
+	if len(result) != len(constants.AllStores) {
 		t.Errorf("parseStoreOverride(\"\") = %v, expected all stores", result)
 	}
-	for i, store := range constants.DigitalStores {
+	for i, store := range constants.AllStores {
 		if result[i] != store {
 			t.Errorf("parseStoreOverride(\"\")[%d] = %q, want %q", i, result[i], store)
 		}
@@ -100,7 +100,7 @@ func TestParseStoreOverride_InvalidStoreIgnored(t *testing.T) {
 	stores := "INVALID_STORE"
 	result := parseStoreOverride(&stores)
 	// Invalid store should fall back to default
-	if len(result) != len(constants.DigitalStores) {
+	if len(result) != len(constants.AllStores) {
 		t.Errorf("parseStoreOverride(%q) = %v, expected fallback to all stores", stores, result)
 	}
 }
@@ -131,7 +131,7 @@ func TestParseStoreOverride_AllInvalid(t *testing.T) {
 	stores := "INVALID1,INVALID2"
 	result := parseStoreOverride(&stores)
 	// Should fall back to default stores
-	if len(result) != len(constants.DigitalStores) {
+	if len(result) != len(constants.AllStores) {
 		t.Errorf("parseStoreOverride(%q) = %v, expected fallback to all stores", stores, result)
 	}
 }
@@ -212,9 +212,9 @@ func TestGetLastEntryToCompare_NilEntry(t *testing.T) {
 }
 
 func TestGetLastEntryToCompare_HasEntry(t *testing.T) {
-	entry := &sh.Entry{Date: time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC), Total: 25.50}
+	entry := sh.Entry{Date: time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC), Total: 25.50}
 	firstOfMonth := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
-	result := getLastEntryToCompare(entry, "MERCADONA", firstOfMonth)
+	result := getLastEntryToCompare([]sh.Entry{entry}, "MERCADONA", firstOfMonth)
 	if !result.Date.Equal(entry.Date) || result.Total != entry.Total {
 		t.Errorf("getLastEntryToCompare(entry) = %+v, want Date=%v Total=%f", result, entry.Date, entry.Total)
 	}

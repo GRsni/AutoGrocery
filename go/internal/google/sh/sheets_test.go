@@ -183,16 +183,19 @@ func TestGetLastEntryForStore(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := GetAllStoreEntries(tt.tickets, tt.shop)
-			if tt.wantRow == -1 && got != nil {
-				t.Errorf("Ticket = %v, want nil", got)
+			if len(got) == 0 {
+				// Empty result is expected for "store not present" or "empty slice" cases
+				if tt.wantRow != -1 && tt.wantRow != 0 {
+					t.Errorf("GetAllStoreEntries(%q) returned empty, want non-empty", tt.shop)
+				}
+				return
 			}
-			if got != nil {
-				if got.Store != tt.wantStore {
-					t.Errorf("Store = %q, want %q", got.Store, tt.wantStore)
-				}
-				if got.FirstRow != tt.wantRow {
-					t.Errorf("FirstRow = %d, want %d", got.FirstRow, tt.wantRow)
-				}
+			last := got[len(got)-1]
+			if last.Store != tt.wantStore {
+				t.Errorf("Last entry Store = %q, want %q", last.Store, tt.wantStore)
+			}
+			if last.FirstRow != tt.wantRow {
+				t.Errorf("Last entry FirstRow = %d, want %d", last.FirstRow, tt.wantRow)
 			}
 		})
 	}
@@ -1276,17 +1279,18 @@ func TestGetLastEntryForStore_Fields(t *testing.T) {
 	}
 
 	got := GetAllStoreEntries(tickets, "MERCADONA")
-	if got == nil {
-		t.Fatal("got nil, want entry")
+	if len(got) == 0 {
+		t.Fatal("got empty slice, want entry")
 	}
-	if got.Id != "M002" {
-		t.Errorf("Id = %q, want %q", got.Id, "M002")
+	last := got[len(got)-1]
+	if last.Id != "M002" {
+		t.Errorf("Id = %q, want %q", last.Id, "M002")
 	}
-	if got.LastRow != 15 {
-		t.Errorf("LastRow = %d, want %d", got.LastRow, 15)
+	if last.LastRow != 15 {
+		t.Errorf("LastRow = %d, want %d", last.LastRow, 15)
 	}
-	if !utils.FloatsEqual(got.Total, 89.99) {
-		t.Errorf("Total = %f, want %f", got.Total, 89.99)
+	if !utils.FloatsEqual(last.Total, 89.99) {
+		t.Errorf("Total = %f, want %f", last.Total, 89.99)
 	}
 }
 

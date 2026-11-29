@@ -182,9 +182,9 @@ func TestGetId(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := getId(tt.date, tt.total)
+			got := utils.GenerateFakeTicketId(tt.date, tt.total)
 			if got != tt.expected {
-				t.Errorf("getId() = %q, want %q", got, tt.expected)
+				t.Errorf("GenerateFakeTicketId() = %q, want %q", got, tt.expected)
 			}
 		})
 	}

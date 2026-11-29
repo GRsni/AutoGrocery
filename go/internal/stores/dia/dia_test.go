@@ -2,6 +2,7 @@ package dia
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -229,7 +230,8 @@ func TestGetDateAndTotal(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, total, err := getDateAndTotal(tt.input)
+			textLines := strings.Split(tt.input, "\n")
+			result, total, err := getDateAndTotalFromString(textLines)
 
 			if tt.expectErr && err == nil {
 				t.Error("Expected error but got nil")
@@ -576,7 +578,8 @@ func TestGetDateAndTotal_MoreEdgeCases(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, total, err := getDateAndTotal(tt.input)
+			textLines := strings.Split(tt.input, "\n")
+			result, total, err := getDateAndTotalFromString(textLines)
 
 			if tt.expectErr && err == nil {
 				t.Error("Expected error but got nil")
@@ -773,9 +776,10 @@ func TestGetDateAndTotal_MalformedInput_ReturnsError(t *testing.T) {
 	}
 
 	for _, input := range tests {
-		_, _, err := getDateAndTotal(input)
+		textLines := strings.Split(input, "\n")
+		_, _, err := getDateAndTotalFromString(textLines)
 		if err == nil {
-			t.Errorf("getDateAndTotal(%q) = nil error, want error (malformed input should cause continue-skip)", input)
+			t.Errorf("getDateAndTotalFromString(%q) = nil error, want error (malformed input should cause continue-skip)", input)
 		}
 	}
 }
