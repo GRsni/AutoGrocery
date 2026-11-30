@@ -15,8 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"google.golang.org/api/gmail/v1"
 )
 
 const GmailLabelId = "Label_7263154710869285617"
@@ -29,7 +27,7 @@ func GetTicketList(ctx context.Context, manager gm.Manager, existingEntries sh.E
 
 	for _, message := range messages {
 
-		ticketDate, ticketTotal, err := getTicketInfo(message)
+		ticketDate, ticketTotal, err := flow.GetTicketInfo(message)
 		if err != nil {
 			slog.Warn("Error while parsing date", "ERROR", err, "STORE", constants.ALCAMPO)
 			continue
@@ -68,32 +66,13 @@ func GetTicketList(ctx context.Context, manager gm.Manager, existingEntries sh.E
 			continue
 		}
 
-		ticket := getTicketDetails(readText, knownItems, ticketDate, ticketTotal)
+		ticket := getTicketDetails(readText, knownItems, ticketId, ticketDate, ticketTotal)
 		if ticket != nil {
 			tickets = append(tickets, *ticket)
 		}
 	}
 
 	return tickets
-}
-
-func getTicketInfo(m *gmail.Message) (time.Time, float64, error) {
-
-	if len(m.Payload.Headers) < 4 {
-		return time.Time{}, 0.0, fmt.Errorf("ticket subject has fewer than 4 headers: %d", len(m.Payload.Headers))
-	}
-	subject := strings.ToUpper(m.Payload.Headers[3].Value)
-	parts := strings.Split(subject, " ")
-	if len(parts) < 4 {
-		return time.Time{}, 0.0, fmt.Errorf("ticket subject does not have all required parts %s", subject)
-	}
-	ticketDate, err := time.Parse(constants.GmailTicketDateFormat, parts[2])
-	if err != nil {
-		return time.Time{}, 0.0, fmt.Errorf("unable to parse date from subject: %v", err)
-	}
-	ticketTotal := utils.ParsePrice(parts[3])
-	return ticketDate, ticketTotal, nil
-
 }
 
 func isValidRawTicket(text *ocr.OCRResponse) bool {
@@ -106,21 +85,24 @@ func isValidRawTicket(text *ocr.OCRResponse) bool {
 	return goodMatch
 }
 
-func getTicketDetails(ocrData *ocr.OCRResponse, knownItems flow.StoreItems, date time.Time, subjectTotal float64) *internal.Ticket {
-	items, ticketTotal := getTicketItems(ocrData.Lines, knownItems, subjectTotal)
+func getTicketDetails(ocrData *ocr.OCRResponse, knownItems flow.StoreItems, ticketId string, date time.Time, subjectTotal float64) *internal.Ticket {
+	items, err := getTicketItems(ocrData.Lines, knownItems, subjectTotal)
+	if err != nil {
+		slog.Warn("Error while parsing ticket items", "ERROR", err, "STORE", constants.ALCAMPO)
+		return nil
+	}
 
-	if !items.IsTotalValidWithPrecision(ticketTotal, 0.02) {
+	if !items.IsTotalValidWithPrecision(subjectTotal, 0.02) {
 		slog.Warn("Ticket price does not match up, discarding", "STORE", constants.ALCAMPO)
 		return nil
 	}
 
-	return &internal.Ticket{Store: constants.ALCAMPO, Id: utils.GenerateFakeTicketId(date, ticketTotal), Items: items, Total: ticketTotal, Date: date}
+	return &internal.Ticket{Store: constants.ALCAMPO, Id: ticketId, Items: items, Total: subjectTotal, Date: date}
 }
 
-func getTicketItems(lines []ocr.OCRLine, knownItems flow.StoreItems, subjectTotal float64) (internal.Items, float64) {
+func getTicketItems(lines []ocr.OCRLine, knownItems flow.StoreItems, subjectTotal float64) (internal.Items, error) {
 	foundItems := make(map[string]int)
 
-	var verifiedTotal float64
 	var runningTotal float64
 
 	for i := TicketHeaderRows; i < len(lines); i++ {
@@ -137,21 +119,20 @@ func getTicketItems(lines []ocr.OCRLine, knownItems flow.StoreItems, subjectTota
 				utils.FloatsEqualWithDelta(runningTotal, subjectTotal, 0.1) &&
 				utils.FloatsEqualWithDelta(tarjetaTotal, runningTotal, 0.1) {
 				slog.Info("Found ticket total that matches calculated one, considering it valid", "STORE", constants.ALCAMPO)
-				verifiedTotal = runningTotal
+			} else {
+				return nil, fmt.Errorf("total price mismatch between calculated and input: %f vs %f", subjectTotal, runningTotal)
 			}
 			break
 		}
 
 		itemNameFound, err := parseItemName(line)
 		if err != nil {
-			slog.Debug("Unable to find price in row, skipping", "ROW", line.Text, "STORE", constants.ALCAMPO)
-			continue
+			return nil, fmt.Errorf("unable to find price in row: %s", line.Text)
 		}
 
 		match, goodMatch := flow.BestMatch(itemNameFound, knownItems, constants.DefaultFuzzyMatchThreshold)
 		if !goodMatch {
-			slog.Debug("Item not recognized, skipping row", "ITEM", itemNameFound, "STORE", constants.ALCAMPO)
-			continue
+			return nil, fmt.Errorf("item not recognized: %s", itemNameFound)
 		}
 		foundItems[match.Name] += 1
 		runningTotal += knownItems[match.Name].Price
@@ -159,7 +140,7 @@ func getTicketItems(lines []ocr.OCRLine, knownItems flow.StoreItems, subjectTota
 
 	items := loadItemList(foundItems, knownItems)
 
-	return items, verifiedTotal
+	return items, nil
 }
 
 func parseItemName(line ocr.OCRLine) (string, error) {
@@ -184,13 +165,4 @@ func loadItemList(foundItems map[string]int, knownItems flow.StoreItems) interna
 		items = append(items, internal.Item{Name: item, Amount: float64(amount), Price: itemPrice, Total: itemTotal})
 	}
 	return items
-}
-
-func getTicketId(items internal.Items) string {
-	var allNames strings.Builder
-
-	for _, item := range items {
-		allNames.WriteString(item.Name)
-	}
-	return utils.HashString(allNames.String(), 8)
 }

@@ -1,14 +1,18 @@
 package flow
 
 import (
+	"autoGrocery/pkg/constants"
 	"autoGrocery/utils"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/adrg/strutil"
 	"github.com/adrg/strutil/metrics"
+	"google.golang.org/api/gmail/v1"
 )
 
 type StoreItem struct {
@@ -59,18 +63,27 @@ func LoadKnownStoreItems(filePath string) (Stores, error) {
 	return items, nil
 }
 
-func BestMatch(input string, knownItems StoreItems, threshold float64) (Match, bool) {
-	lev := metrics.NewLevenshtein()
-	in := utils.Normalize(input)
+func GetTicketInfo(m *gmail.Message) (time.Time, float64, error) {
 
-	best := Match{}
-	for k := range knownItems {
-		score := strutil.Similarity(in, utils.Normalize(k), lev) // 0..1
-		if score > best.Score {
-			best = Match{Name: k, Score: score}
-		}
+	if len(m.Payload.Headers) < 4 {
+		return time.Time{}, 0.0, fmt.Errorf("ticket subject has fewer than 4 headers: %d", len(m.Payload.Headers))
 	}
-	return best, best.Score >= threshold
+	subject := strings.ToUpper(m.Payload.Headers[3].Value)
+	parts := strings.Split(subject, " ")
+	if len(parts) < 4 {
+		return time.Time{}, 0.0, fmt.Errorf("ticket subject does not have all required parts %s", subject)
+	}
+	ticketDate, err := time.Parse(constants.GmailTicketDateFormat, parts[2])
+	if err != nil {
+		return time.Time{}, 0.0, fmt.Errorf("unable to parse date from subject: %v", err)
+	}
+	ticketTotal := utils.ParsePrice(parts[3])
+	return ticketDate, ticketTotal, nil
+
+}
+
+func BestMatch(input string, knownItems StoreItems, threshold float64) (Match, bool) {
+	return BestMatchFromStrings(input, knownItems.ToNameList(), threshold)
 }
 
 func BestMatchFromStrings(input string, names []string, threshold float64) (Match, bool) {

@@ -6,6 +6,7 @@ import (
 	"autoGrocery/internal/google/gm"
 	"autoGrocery/internal/google/sh"
 	"autoGrocery/internal/stores/alcampo"
+	"autoGrocery/internal/stores/butcher"
 	"autoGrocery/internal/stores/carrefour"
 	"autoGrocery/internal/stores/dia"
 	"autoGrocery/internal/stores/mercadona"
@@ -138,11 +139,14 @@ func parseStoreOverride(stores *string) []string {
 	storeList := make([]string, 0)
 	parsedStores := strings.SplitSeq(strings.TrimSpace(*stores), ",")
 	for store := range parsedStores {
-		if slices.Contains(constants.DigitalStores, store) {
-			storeList = append(storeList, store)
-		}
-		if store == "OCR" {
+		switch store {
+		case "OCR":
 			storeList = append(storeList, constants.OCRStores...)
+		case "DIGITAL":
+			storeList = append(storeList, constants.DigitalStores...)
+		}
+		if slices.Contains(constants.AllStores, store) {
+			storeList = append(storeList, store)
 		}
 	}
 	if len(storeList) > 0 {
@@ -232,7 +236,9 @@ func getTicketsForStore(ctx context.Context, gmManager gm.Manager, store string,
 		newFoundTickets = getCarrefourTickets(ctx, gmManager, existingEntries, excluded)
 	case constants.ALCAMPO:
 		newFoundTickets = getAlcampoTickets(ctx, gmManager, existingEntries, excluded, knownItems[store])
-	case constants.RODAL_CASH, constants.SUPER_CARMELA, constants.CARNICERIA:
+	case constants.CARNICERIA:
+		newFoundTickets = getCarniceriaTickets(ctx, gmManager, existingEntries, excluded, knownItems[store])
+	case constants.RODAL_CASH, constants.SUPER_CARMELA:
 		newFoundTickets = getOCRTickets(ctx, gmManager, existingEntries, excluded)
 	}
 	slog.Info("Found new tickets", "TICKETS", len(newFoundTickets), "STORE", store)
@@ -273,6 +279,11 @@ func getCarrefourTickets(ctx context.Context, manager gm.Manager, existingEntrie
 
 func getAlcampoTickets(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excluded internal.Excluded, knownItems flow.StoreItems) []internal.Ticket {
 	tickets := alcampo.GetTicketList(ctx, manager, existingEntries, excluded.AlcampoIds, knownItems)
+	return tickets
+}
+
+func getCarniceriaTickets(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excluded internal.Excluded, knownItems flow.StoreItems) []internal.Ticket {
+	tickets := butcher.GetTicketList(ctx, manager, existingEntries, excluded.AlcampoIds, knownItems)
 	return tickets
 }
 
