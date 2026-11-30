@@ -325,9 +325,7 @@ def reload_cookies(credentials: dict[str]) -> bool:
                 if not sys.stdin.isatty():
                     print("Headless mode detected — cannot prompt for manual input.")
                     print("Skipping cookie refresh; continuing to other stores...")
-                    page.close()
-                    browser.close()
-                    return False  # Signal that cookie refresh failed
+                    return False  # Context manager handles cleanup
                 else:
                     print("Waiting for you to complete them... (press Ctrl+C to cancel)")
                     print("Press Enter when login is complete...")
@@ -353,9 +351,7 @@ def reload_cookies(credentials: dict[str]) -> bool:
                 print(
                     "Warning: No cookies found. Login may have failed.", file=sys.stderr
                 )
-                page.close()
-                browser.close()
-                return False  # Signal that cookie refresh failed
+                return False  # Context manager handles cleanup
 
             # Export cookies
             export_netscape_cookies(cookies, COOKIES_FILE)
