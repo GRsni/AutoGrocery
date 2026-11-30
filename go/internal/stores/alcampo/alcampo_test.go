@@ -1,11 +1,10 @@
 package alcampo
 
 import (
-	"testing"
-
-	"autoGrocery/internal"
 	"autoGrocery/internal/flow"
 	"autoGrocery/internal/ocr"
+	"testing"
+	"time"
 )
 
 // ---------------------------------------------------------------------------
@@ -145,34 +144,344 @@ func TestLoadItemList_KnownItemMissing(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Tests for getTicketId
+// Tests for isValidRawTicket (alcampo)
 // ---------------------------------------------------------------------------
 
-func TestGetTicketId_SingleItem(t *testing.T) {
-	items := internal.Items{
-		{Name: "Apple", Amount: 2, Price: 1.50, Total: 3.00},
+func TestAlcampoIsValidRawTicket_Valid(t *testing.T) {
+	response := &ocr.OCRResponse{
+		Lines: []ocr.OCRLine{
+			{Text: "ALCAMPO SUPERMERCADO"},
+		},
 	}
-	id := getTicketId(items)
-	if len(id) != 8 {
-		t.Errorf("getTicketId() returned id of length %d, want 8", len(id))
-	}
-}
-
-func TestGetTicketId_MultipleItems(t *testing.T) {
-	items := internal.Items{
-		{Name: "Apple", Amount: 1, Price: 1.50, Total: 1.50},
-		{Name: "Bread", Amount: 2, Price: 2.00, Total: 4.00},
-	}
-	id := getTicketId(items)
-	if len(id) != 8 {
-		t.Errorf("getTicketId() returned id of length %d, want 8", len(id))
+	if !isValidRawTicket(response) {
+		t.Error("isValidRawTicket() should return true for valid Alcampo ticket")
 	}
 }
 
-func TestGetTicketId_Empty(t *testing.T) {
-	items := internal.Items{}
-	id := getTicketId(items)
-	if len(id) != 8 {
-		t.Errorf("getTicketId(empty) returned id of length %d, want 8", len(id))
+func TestAlcampoIsValidRawTicket_NilResponse(t *testing.T) {
+	if isValidRawTicket(nil) {
+		t.Error("isValidRawTicket(nil) should return false")
+	}
+}
+
+func TestAlcampoIsValidRawTicket_EmptyLines(t *testing.T) {
+	response := &ocr.OCRResponse{
+		Lines: []ocr.OCRLine{},
+	}
+	if isValidRawTicket(response) {
+		t.Error("isValidRawTicket() with empty lines should return false")
+	}
+}
+
+func TestAlcampoIsValidRawTicket_WrongStore(t *testing.T) {
+	response := &ocr.OCRResponse{
+		Lines: []ocr.OCRLine{
+			{Text: "MERCADONA"},
+		},
+	}
+	if isValidRawTicket(response) {
+		t.Error("isValidRawTicket() should return false for wrong store name")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Tests for getTicketItems (alcampo) - refactored to return error
+// Key insight: runningTotal is calculated from knownItems prices, not OCR values.
+// So subjectTotal must match the sum of known item prices.
+// ---------------------------------------------------------------------------
+
+func TestAlcampoGetTicketItems_ValidSingleItem(t *testing.T) {
+	knownItems := flow.StoreItems{
+		"Apple": {Price: 1.50},
+	}
+
+	lines := []ocr.OCRLine{
+		{Text: "ALCAMPO"},
+		{Text: "Supermercado"},
+		{Text: "Apple 1"},
+		// End of ticket - subjectTotal must match runningTotal (1.50)
+		{Text: "TOT 1.50"},
+		{Text: "TARJETA 1.50"},
+	}
+
+	items, err := getTicketItems(lines, knownItems, 1.50)
+	if err != nil {
+		t.Fatalf("getTicketItems() returned error: %v", err)
+	}
+	if len(items) == 0 {
+		t.Error("getTicketItems() returned no items")
+	}
+}
+
+func TestAlcampoGetTicketItems_ValidMultipleItems(t *testing.T) {
+	knownItems := flow.StoreItems{
+		"Apple": {Price: 1.50},
+		"Bread": {Price: 2.00},
+	}
+
+	lines := []ocr.OCRLine{
+		{Text: "ALCAMPO"},
+		{Text: "Supermercado"},
+		{Text: "Apple 1"},
+		{Text: "Bread 1"},
+		// runningTotal = 1.50 + 2.00 = 3.50, subjectTotal must match
+		{Text: "TOT 3.50"},
+		{Text: "TARJETA 3.50"},
+	}
+
+	items, err := getTicketItems(lines, knownItems, 3.50)
+	if err != nil {
+		t.Fatalf("getTicketItems() returned error: %v", err)
+	}
+	if len(items) != 2 {
+		t.Errorf("getTicketItems() returned %d items, want 2", len(items))
+	}
+}
+
+func TestAlcampoGetTicketItems_TotalMismatch(t *testing.T) {
+	knownItems := flow.StoreItems{
+		"Apple": {Price: 1.50},
+	}
+
+	lines := []ocr.OCRLine{
+		{Text: "ALCAMPO"},
+		{Text: "Supermercado"},
+		{Text: "Apple 1"},
+		// TOT says 9.99 but runningTotal is 1.50 => mismatch
+		{Text: "TOT 9.99"},
+		{Text: "TARJETA 9.99"},
+	}
+
+	_, err := getTicketItems(lines, knownItems, 1.50)
+	if err == nil {
+		t.Error("getTicketItems() should return error when running total doesn't match subject total")
+	}
+}
+
+func TestAlcampoGetTicketItems_UnrecognizedItem(t *testing.T) {
+	knownItems := flow.StoreItems{
+		"Apple": {Price: 1.50},
+	}
+
+	lines := []ocr.OCRLine{
+		{Text: "ALCAMPO"},
+		{Text: "Supermercado"},
+		// Item not in knownItems - should cause error now (refactored behavior)
+		{Text: "Unknown Product 123"},
+	}
+
+	_, err := getTicketItems(lines, knownItems, 5.00)
+	if err == nil {
+		t.Error("getTicketItems() should return error for unrecognized item (new refactored behavior)")
+	}
+}
+
+func TestAlcampoGetTicketItems_PriceParseError(t *testing.T) {
+	knownItems := flow.StoreItems{
+		"Apple": {Price: 1.50},
+	}
+
+	lines := []ocr.OCRLine{
+		{Text: "ALCAMPO"},
+		{Text: "Supermercado"},
+		// Line that can't be parsed by parseItemName (TrimRight removes trailing chars, no space left)
+		{Text: "XYZABC"},
+	}
+
+	_, err := getTicketItems(lines, knownItems, 5.00)
+	if err == nil {
+		t.Error("getTicketItems() should return error when parseItemName fails")
+	}
+}
+
+func TestAlcampoGetTicketItems_NoTOTLine(t *testing.T) {
+	knownItems := flow.StoreItems{
+		"Apple": {Price: 1.50},
+	}
+
+	lines := []ocr.OCRLine{
+		{Text: "ALCAMPO"},
+		{Text: "Supermercado"},
+		{Text: "Apple 1"},
+		// No TOT/TARJETA end line - loop continues but never breaks, items still collected
+	}
+
+	items, err := getTicketItems(lines, knownItems, 1.50)
+	if err != nil {
+		t.Fatalf("getTicketItems() returned error: %v", err)
+	}
+	// Without TOT/TARJETA line, no total verification happens - items are still returned
+	if len(items) == 0 {
+		t.Error("getTicketItems() should return collected items even without TOT/TARJETA end marker")
+	}
+}
+
+func TestAlcampoGetTicketItems_TOTWithoutTARJETA(t *testing.T) {
+	knownItems := flow.StoreItems{
+		"Apple": {Price: 1.50},
+	}
+
+	lines := []ocr.OCRLine{
+		{Text: "ALCAMPO"},
+		{Text: "Supermercado"},
+		{Text: "Apple 1"},
+		// TOT line but next line doesn't contain TARJETA - should not match, continue processing
+		{Text: "TOT 5.00"},
+		{Text: "Some other text"},
+	}
+
+	_, err := getTicketItems(lines, knownItems, 1.50)
+	// Without a valid TOT/TARJETA pair to stop the loop, it tries to parse "TOT 5.00" as an item
+	// which fails because "TOT" is not in knownItems => error
+	if err == nil {
+		t.Error("getTicketItems() should error when TOT line has no matching TARJETA and remaining items aren't recognized")
+	}
+}
+
+func TestAlcampoGetTicketItems_TotalMatchAllChecks(t *testing.T) {
+	knownItems := flow.StoreItems{
+		"Apple": {Price: 1.50},
+		"Bread": {Price: 2.00},
+	}
+
+	lines := []ocr.OCRLine{
+		{Text: "ALCAMPO"},
+		{Text: "Supermercado"},
+		{Text: "Apple 1"},
+		{Text: "Bread 1"},
+		// TOT and TARJETA both match runningTotal of 3.50 and subjectTotal of 3.50
+		{Text: "TOT 3.50"},
+		{Text: "TARJETA 3.50"},
+	}
+
+	items, err := getTicketItems(lines, knownItems, 3.50)
+	if err != nil {
+		t.Fatalf("getTicketItems() returned error: %v", err)
+	}
+	if len(items) != 2 {
+		t.Errorf("getTicketItems() returned %d items, want 2", len(items))
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Tests for getTicketDetails (alcampo) - refactored to accept ticketId
+// ---------------------------------------------------------------------------
+
+func TestAlcampoGetTicketDetails_Success(t *testing.T) {
+	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	ticketDate := now.AddDate(0, 0, -7)
+
+	knownItems := flow.StoreItems{
+		"Apple": {Price: 1.50},
+	}
+
+	lines := []ocr.OCRLine{
+		{Text: "ALCAMPO"},
+		{Text: "Supermercado"},
+		{Text: "Apple 1"},
+		{Text: "TOT 1.50"},
+		{Text: "TARJETA 1.50"},
+	}
+
+	ticketId := "2026-11-23-1.50"
+	ocrResp := &ocr.OCRResponse{Lines: lines}
+
+	ticket := getTicketDetails(ocrResp, knownItems, ticketId, ticketDate, 1.50)
+	if ticket == nil {
+		t.Fatal("getTicketDetails() returned nil for valid data")
+	}
+	if ticket.Id != ticketId {
+		t.Errorf("ticket.Id = %q, want %q", ticket.Id, ticketId)
+	}
+	if ticket.Total != 1.50 {
+		t.Errorf("ticket.Total = %.2f, want 1.50", ticket.Total)
+	}
+	if len(ticket.Items) != 1 {
+		t.Errorf("ticket has %d items, want 1", len(ticket.Items))
+	}
+}
+
+func TestAlcampoGetTicketDetails_TotalMismatch(t *testing.T) {
+	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	ticketDate := now.AddDate(0, 0, -7)
+
+	knownItems := flow.StoreItems{
+		"Apple": {Price: 1.50},
+	}
+
+	lines := []ocr.OCRLine{
+		{Text: "ALCAMPO"},
+		{Text: "Supermercado"},
+		{Text: "Apple 1"},
+		{Text: "TOT 9.99"},
+		{Text: "TARJETA 9.99"},
+	}
+
+	ticketId := "2026-11-23-1.50"
+	ocrResp := &ocr.OCRResponse{Lines: lines}
+
+	// Pass subjectTotal of 1.50 but running total will be 1.50, TOT=9.99 => mismatch
+	ticket := getTicketDetails(ocrResp, knownItems, ticketId, ticketDate, 1.50)
+	if ticket != nil {
+		t.Error("getTicketDetails() should return nil when totals don't match")
+	}
+}
+
+func TestAlcampoGetTicketDetails_NilOCR(t *testing.T) {
+	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	ticketDate := now.AddDate(0, 0, -7)
+
+	knownItems := flow.StoreItems{
+		"Apple": {Price: 1.50},
+	}
+
+	ticket := getTicketDetails(nil, knownItems, "test-id", ticketDate, 1.50)
+	if ticket != nil {
+		t.Error("getTicketDetails() should return nil for nil OCR response")
+	}
+}
+
+func TestAlcampoGetTicketDetails_EmptyLines(t *testing.T) {
+	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	ticketDate := now.AddDate(0, 0, -7)
+
+	knownItems := flow.StoreItems{
+		"Apple": {Price: 1.50},
+	}
+
+	lines := []ocr.OCRLine{}
+	ocrResp := &ocr.OCRResponse{Lines: lines}
+
+	ticket := getTicketDetails(ocrResp, knownItems, "test-id", ticketDate, 1.50)
+	if ticket != nil {
+		t.Error("getTicketDetails() should return nil for empty OCR lines")
+	}
+}
+
+func TestAlcampoGetTicketDetails_UsesTicketId(t *testing.T) {
+	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	ticketDate := now.AddDate(0, 0, -7)
+
+	knownItems := flow.StoreItems{
+		"Apple": {Price: 1.50},
+	}
+
+	lines := []ocr.OCRLine{
+		{Text: "ALCAMPO"},
+		{Text: "Supermercado"},
+		{Text: "Apple 1"},
+		{Text: "TOT 1.50"},
+		{Text: "TARJETA 1.50"},
+	}
+
+	customId := "CUSTOM-ID-FORM-EXTERNAL"
+	ocrResp := &ocr.OCRResponse{Lines: lines}
+
+	ticket := getTicketDetails(ocrResp, knownItems, customId, ticketDate, 1.50)
+	if ticket == nil {
+		t.Fatal("getTicketDetails() returned nil")
+	}
+	if ticket.Id != customId {
+		t.Errorf("ticket.Id = %q, want %q", ticket.Id, customId)
 	}
 }

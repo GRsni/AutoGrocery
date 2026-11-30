@@ -64,6 +64,9 @@ func LoadKnownStoreItems(filePath string) (Stores, error) {
 }
 
 func GetTicketInfo(m *gmail.Message) (time.Time, float64, error) {
+	if m == nil || m.Payload == nil {
+		return time.Time{}, 0.0, fmt.Errorf("nil message or payload")
+	}
 
 	if len(m.Payload.Headers) < 4 {
 		return time.Time{}, 0.0, fmt.Errorf("ticket subject has fewer than 4 headers: %d", len(m.Payload.Headers))

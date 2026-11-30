@@ -2,6 +2,9 @@ package flow
 
 import (
 	"testing"
+	"time"
+
+	"google.golang.org/api/gmail/v1"
 )
 
 // ---------------------------------------------------------------------------
@@ -74,9 +77,9 @@ func TestStoreItems_ToNameList_Empty(t *testing.T) {
 
 func TestBestMatch_ExactMatch(t *testing.T) {
 	items := StoreItems{
-		"Apple":    {Price: 1.50},
-		"Bread":    {Price: 2.00},
-		"Milk":     {Price: 1.20},
+		"Apple":   {Price: 1.50},
+		"Bread":   {Price: 2.00},
+		"Milk":    {Price: 1.20},
 	}
 	match, found := BestMatch("Apple", items, 0.9)
 	if !found {
@@ -168,5 +171,161 @@ func TestBestMatchFromStrings_EmptyNames(t *testing.T) {
 	_, found := BestMatchFromStrings("ALCAMPO", names, 0.9)
 	if found {
 		t.Error("BestMatchFromStrings with empty names should not find a match")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Tests for GetTicketInfo
+// Subject format: "WORD DATE TOTAL" — needs at least 4 parts so that
+// parts[2] = date and parts[3] = total. E.g. "ALCAMPO 30/11/26 25.50"
+// ---------------------------------------------------------------------------
+
+func TestGetTicketInfo_ValidMessage(t *testing.T) {
+	msg := &gmail.Message{
+		Payload: &gmail.MessagePart{
+			Headers: []*gmail.MessagePartHeader{
+				{Name: "From", Value: "sender@example.com"},
+				{Name: "To", Value: "recipient@example.com"},
+				{Name: "Date", Value: "Mon, 30 Nov 2026 10:00:00 +0000"},
+				{Name: "Subject", Value: "TIENDA ALCAMPO 30/11/26 25.50"},
+			},
+		},
+	}
+
+	date, total, err := GetTicketInfo(msg)
+	if err != nil {
+		t.Fatalf("GetTicketInfo() returned error: %v", err)
+	}
+	expectedDate, _ := time.Parse("02/01/06", "30/11/26")
+	if !date.Equal(expectedDate) {
+		t.Errorf("GetTicketInfo() date = %v, want %v", date, expectedDate)
+	}
+	if total != 25.50 {
+		t.Errorf("GetTicketInfo() total = %.2f, want 25.50", total)
+	}
+}
+
+func TestGetTicketInfo_TooFewHeaders(t *testing.T) {
+	msg := &gmail.Message{
+		Payload: &gmail.MessagePart{
+			Headers: []*gmail.MessagePartHeader{
+				{Name: "From", Value: "sender@example.com"},
+			},
+		},
+	}
+
+	_, _, err := GetTicketInfo(msg)
+	if err == nil {
+		t.Error("GetTicketInfo() should return error when fewer than 4 headers")
+	}
+}
+
+func TestGetTicketInfo_InsufficientSubjectParts(t *testing.T) {
+	msg := &gmail.Message{
+		Payload: &gmail.MessagePart{
+			Headers: []*gmail.MessagePartHeader{
+				{Name: "From", Value: "sender@example.com"},
+				{Name: "To", Value: "recipient@example.com"},
+				{Name: "Date", Value: "Mon, 30 Nov 2026 10:00:00 +0000"},
+				{Name: "Subject", Value: "Short Subject"},
+			},
+		},
+	}
+
+	_, _, err := GetTicketInfo(msg)
+	if err == nil {
+		t.Error("GetTicketInfo() should return error when subject has fewer than 4 parts")
+	}
+}
+
+func TestGetTicketInfo_InvalidDateFormat(t *testing.T) {
+	msg := &gmail.Message{
+		Payload: &gmail.MessagePart{
+			Headers: []*gmail.MessagePartHeader{
+				{Name: "From", Value: "sender@example.com"},
+				{Name: "To", Value: "recipient@example.com"},
+				{Name: "Date", Value: "Mon, 30 Nov 2026 10:00:00 +0000"},
+				{Name: "Subject", Value: "TIENDA ALCAMPO INVALID_DATE 25.50"},
+			},
+		},
+	}
+
+	_, _, err := GetTicketInfo(msg)
+	if err == nil {
+		t.Error("GetTicketInfo() should return error when date format is invalid")
+	}
+}
+
+func TestGetTicketInfo_CaseInsensitiveSubject(t *testing.T) {
+	msg := &gmail.Message{
+		Payload: &gmail.MessagePart{
+			Headers: []*gmail.MessagePartHeader{
+				{Name: "From", Value: "sender@example.com"},
+				{Name: "To", Value: "recipient@example.com"},
+				{Name: "Date", Value: "Mon, 30 Nov 2026 10:00:00 +0000"},
+				{Name: "Subject", Value: "tienda alcampo 30/11/26 25.50"}, // lowercase
+			},
+		},
+	}
+
+	date, total, err := GetTicketInfo(msg)
+	if err != nil {
+		t.Fatalf("GetTicketInfo() returned error for lowercase subject: %v", err)
+	}
+	expectedDate, _ := time.Parse("02/01/06", "30/11/26")
+	if !date.Equal(expectedDate) {
+		t.Errorf("GetTicketInfo() date = %v, want %v", date, expectedDate)
+	}
+	if total != 25.50 {
+		t.Errorf("GetTicketInfo() total = %.2f, want 25.50", total)
+	}
+}
+
+func TestGetTicketInfo_ZeroTotal(t *testing.T) {
+	msg := &gmail.Message{
+		Payload: &gmail.MessagePart{
+			Headers: []*gmail.MessagePartHeader{
+				{Name: "From", Value: "sender@example.com"},
+				{Name: "To", Value: "recipient@example.com"},
+				{Name: "Date", Value: "Mon, 30 Nov 2026 10:00:00 +0000"},
+				{Name: "Subject", Value: "TIENDA ALCAMPO 30/11/26 0.00"},
+			},
+		},
+	}
+
+	date, total, err := GetTicketInfo(msg)
+	if err != nil {
+		t.Fatalf("GetTicketInfo() returned error for zero total: %v", err)
+	}
+	expectedDate, _ := time.Parse("02/01/06", "30/11/26")
+	if !date.Equal(expectedDate) {
+		t.Errorf("GetTicketInfo() date = %v, want %v", date, expectedDate)
+	}
+	if total != 0.00 {
+		t.Errorf("GetTicketInfo() total = %.2f, want 0.00", total)
+	}
+}
+
+func TestGetTicketInfo_NilPayload(t *testing.T) {
+	msg := &gmail.Message{
+		Payload: nil,
+	}
+
+	_, _, err := GetTicketInfo(msg)
+	if err == nil {
+		t.Error("GetTicketInfo() should return error for nil payload")
+	}
+}
+
+func TestGetTicketInfo_NilHeaders(t *testing.T) {
+	msg := &gmail.Message{
+		Payload: &gmail.MessagePart{
+			Headers: nil,
+		},
+	}
+
+	_, _, err := GetTicketInfo(msg)
+	if err == nil {
+		t.Error("GetTicketInfo() should return error for nil headers")
 	}
 }

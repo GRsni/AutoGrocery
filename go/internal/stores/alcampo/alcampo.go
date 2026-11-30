@@ -86,6 +86,10 @@ func isValidRawTicket(text *ocr.OCRResponse) bool {
 }
 
 func getTicketDetails(ocrData *ocr.OCRResponse, knownItems flow.StoreItems, ticketId string, date time.Time, subjectTotal float64) *internal.Ticket {
+	if ocrData == nil || len(ocrData.Lines) == 0 {
+		slog.Warn("Nil or empty OCR response, skipping ticket", "STORE", constants.ALCAMPO)
+		return nil
+	}
 	items, err := getTicketItems(ocrData.Lines, knownItems, subjectTotal)
 	if err != nil {
 		slog.Warn("Error while parsing ticket items", "ERROR", err, "STORE", constants.ALCAMPO)
