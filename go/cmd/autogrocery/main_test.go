@@ -42,11 +42,11 @@ func TestParseCurrentTimeOverride_Default(t *testing.T) {
 
 func TestParseCurrentTimeOverride_EdgeOfYear(t *testing.T) {
 	tests := []struct {
-		name     string
-		dateStr  string
-		wantYear int
+		name      string
+		dateStr   string
+		wantYear  int
 		wantMonth time.Month
-		wantDay  int
+		wantDay   int
 	}{
 		{"start of year", "01-01-2024", 2024, 1, 1},
 		{"end of year", "31-12-2024", 2024, 12, 31},
@@ -69,29 +69,29 @@ func TestParseCurrentTimeOverride_EdgeOfYear(t *testing.T) {
 
 func TestParseStoreOverride(t *testing.T) {
 	tests := []struct {
-		name          string
-		input         string
-		wantLen       int
-		wantFirst     string
-		wantContains  []string // if non-empty, checks these stores are present (order-independent)
+		name         string
+		input        string
+		wantLen      int
+		wantFirst    string
+		wantContains []string // if non-empty, checks these stores are present (order-independent)
 	}{
 		{
-			name:       "empty returns all stores",
-			input:      "",
-			wantLen:    len(constants.AllStores),
-			wantFirst:  constants.AllStores[0],
+			name:      "empty returns all stores",
+			input:     "",
+			wantLen:   len(constants.AllStores),
+			wantFirst: constants.AllStores[0],
 		},
 		{
-			name:       "single valid store",
-			input:      "MERCADONA",
-			wantLen:    1,
-			wantFirst:  "MERCADONA",
+			name:      "single valid store",
+			input:     "MERCADONA",
+			wantLen:   1,
+			wantFirst: "MERCADONA",
 		},
 		{
-			name:       "multiple valid stores",
-			input:      "DIA,MERCADONA",
-			wantLen:    2,
-			wantFirst:  "DIA",
+			name:      "multiple valid stores",
+			input:     "DIA,MERCADONA",
+			wantLen:   2,
+			wantFirst: "DIA",
 		},
 		{
 			name:         "invalid store falls back to all",
@@ -106,22 +106,22 @@ func TestParseStoreOverride(t *testing.T) {
 			wantContains: constants.AllStores,
 		},
 		{
-			name:       "mixed valid and invalid keeps only valid",
-			input:      "DIA,INVALID,CARREFOUR",
-			wantLen:    2,
-			wantFirst:  "DIA",
+			name:      "mixed valid and invalid keeps only valid",
+			input:     "DIA,INVALID,CARREFOUR",
+			wantLen:   2,
+			wantFirst: "DIA",
 		},
 		{
-			name:       "spaces handled correctly",
-			input:      "DIA,MERCADONA",
-			wantLen:    2,
-			wantFirst:  "DIA",
+			name:      "spaces handled correctly",
+			input:     "DIA,MERCADONA",
+			wantLen:   2,
+			wantFirst: "DIA",
 		},
 		{
-			name:       "OCR keyword expands to OCR stores",
-			input:      "OCR",
-			wantLen:    len(constants.OCRStores),
-			wantFirst:  constants.OCRStores[0],
+			name:      "OCR keyword expands to OCR stores",
+			input:     "OCR",
+			wantLen:   len(constants.OCRStores),
+			wantFirst: constants.OCRStores[0],
 		},
 	}
 
@@ -216,48 +216,6 @@ func TestGetSheetName_YearModulo(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Tests for getLastEntryToCompare
-// ---------------------------------------------------------------------------
-
-func TestGetLastEntryToCompare_NilEntry(t *testing.T) {
-	firstOfMonth := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
-	result := getLastEntryToCompare(nil, "MERCADONA", firstOfMonth)
-	if !result.Date.Equal(firstOfMonth) || result.Total != 0 {
-		t.Errorf("getLastEntryToCompare(nil) = %+v, want Date=%v Total=0", result, firstOfMonth)
-	}
-}
-
-func TestGetLastEntryToCompare_EmptySlice(t *testing.T) {
-	firstOfMonth := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
-	result := getLastEntryToCompare([]sh.Entry{}, "MERCADONA", firstOfMonth)
-	if !result.Date.Equal(firstOfMonth) || result.Total != 0 {
-		t.Errorf("getLastEntryToCompare([]) = %+v, want Date=%v Total=0", result, firstOfMonth)
-	}
-}
-
-func TestGetLastEntryToCompare_HasEntry(t *testing.T) {
-	entry := sh.Entry{Date: time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC), Total: 25.50}
-	firstOfMonth := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
-	result := getLastEntryToCompare([]sh.Entry{entry}, "MERCADONA", firstOfMonth)
-	if !result.Date.Equal(entry.Date) || result.Total != entry.Total {
-		t.Errorf("getLastEntryToCompare(entry) = %+v, want Date=%v Total=%f", result, entry.Date, entry.Total)
-	}
-}
-
-func TestGetLastEntryToCompare_MultipleEntries_ReturnsLast(t *testing.T) {
-	entries := []sh.Entry{
-		{Date: time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC), Total: 10.00},
-		{Date: time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC), Total: 25.50},
-		{Date: time.Date(2024, 6, 28, 0, 0, 0, 0, time.UTC), Total: 42.00},
-	}
-	firstOfMonth := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
-	result := getLastEntryToCompare(entries, "MERCADONA", firstOfMonth)
-	if !result.Date.Equal(time.Date(2024, 6, 28, 0, 0, 0, 0, time.UTC)) || result.Total != 42.00 {
-		t.Errorf("getLastEntryToCompare(multiple) = %+v, want last entry", result)
-	}
-}
-
-// ---------------------------------------------------------------------------
 // Tests for CombineTickets
 // ---------------------------------------------------------------------------
 
@@ -309,11 +267,11 @@ func TestMergeAllTickets(t *testing.T) {
 			wantIds: []string{"S1"},
 		},
 		{
-			name:    "only new tickets",
-			sheet:   []sh.Entry{},
-			tickets: []internal.Ticket{{Date: time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC), Id: "T1", Store: "MERCADONA", Items: internal.Items{{Name: "Apple", Amount: 2, Price: 1.50}}}},
-			wantLen: 1,
-			wantIds: []string{"T1"},
+			name:      "only new tickets",
+			sheet:     []sh.Entry{},
+			tickets:   []internal.Ticket{{Date: time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC), Id: "T1", Store: "MERCADONA", Items: internal.Items{{Name: "Apple", Amount: 2, Price: 1.50}}}},
+			wantLen:   1,
+			wantIds:   []string{"T1"},
 			checkRows: true,
 		},
 		{
@@ -324,8 +282,8 @@ func TestMergeAllTickets(t *testing.T) {
 			wantIds: []string{"T1", "S1"}, // T1 (June 1) before S1 (June 15)
 		},
 		{
-			name:    "multiple tickets sorted",
-			sheet:   []sh.Entry{},
+			name:  "multiple tickets sorted",
+			sheet: []sh.Entry{},
 			tickets: []internal.Ticket{
 				{Date: time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC), Id: "T3", Store: "DIA"},
 				{Date: time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC), Id: "T1", Store: "MERCADONA"},

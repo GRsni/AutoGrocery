@@ -1,5 +1,5 @@
 # Build stage for Go binary
-FROM golang:1.26-bookworm AS go-builder
+FROM golang:1.27.4-trixie AS go-builder
 
 WORKDIR /src/go
 COPY go/ .

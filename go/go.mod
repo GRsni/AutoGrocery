@@ -1,6 +1,6 @@
 module autoGrocery
 
-go 1.27.0
+go 1.27.4
 
 require (
 	github.com/adrg/strutil v0.3.1
