@@ -32,16 +32,6 @@ var multiItemTicket = Ticket{
 	},
 }
 
-var singleItemWithPlus = Ticket{
-	Id:    "T003",
-	Total: 0.90,
-	Store: constants.DIA,
-	Date:  baseDate,
-	Items: []Item{
-		{Name: "+ Item", Amount: 1, Price: 0.90},
-	},
-}
-
 var FreeTicket = Ticket{Id: "T003", Total: 0, Store: "DIA", Date: baseDate, Items: []Item{{Name: "Freebie", Amount: 1, Price: 0}}}
 
 // --- Items.String ---
@@ -132,7 +122,6 @@ func TestTicketToStr(t *testing.T) {
 		})
 	}
 }
-
 
 func Test_ticketIsValid(t *testing.T) {
 	type args struct {
@@ -423,4 +412,3 @@ func TestTicketToEntry_NonZeroStartRow(t *testing.T) {
 		t.Errorf("Entry LastRow = %d, want 21", entry.LastRow)
 	}
 }
-

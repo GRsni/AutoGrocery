@@ -1,13 +1,14 @@
 [Unit]
 Description=autoGrocery ticket scraper
-After=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
 Wants=network-online.target
 
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/docker run \
     --rm \
-    --name autogrocery-%i \
+    --name autogrocery \
     -v /home/<user>/autogrocery/config:/app/config:ro \
     autogrocery:latest
 TimeoutStartSec=1800

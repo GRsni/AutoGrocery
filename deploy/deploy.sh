@@ -156,45 +156,13 @@ echo "  3. Set up systemd (will be installed automatically below):"
 
 CONFIG_DIR="/home/${REMOTE_USER}/autogrocery/config"
 
-# Generate systemd files with correct paths
-SERVICE_FILE=$(cat <<EOF
-[Unit]
-Description=autoGrocery ticket scraper
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/docker run \
-    --rm \
-    --name autogrocery-%i \
-    -v ${CONFIG_DIR}:/app/config \
-    autogrocery:latest
-TimeoutStartSec=1800
-
-[Install]
-WantedBy=multi-user.target
-EOF
-)
-
-TIMER_FILE=$(cat <<EOF
-[Unit]
-Description=Run autoGrocery daily at 3:00 AM
-
-[Timer]
-OnCalendar=*-*-* 03:00:00
-RandomizedDelaySec=300
-Persistent=true
-Unit=autogrocery.service
-
-[Install]
-WantedBy=timers.target
-EOF
-)
+# Upload systemd files from repo (with path substitution)
+SERVICE_FILE="${SCRIPT_DIR}/../systemd/autogrocery.service"
+TIMER_FILE="${SCRIPT_DIR}/../systemd/autogrocery.timer"
 
 echo "  Uploading systemd files..."
-echo "$SERVICE_FILE" | ssh "$HOST" "sudo tee /etc/systemd/system/autogrocery.service"
-echo "$TIMER_FILE" | ssh "$HOST" "sudo tee /etc/systemd/system/autogrocery.timer"
+sed "s|<user>|${REMOTE_USER}|g" "$SERVICE_FILE" | ssh "$HOST" "sudo tee /etc/systemd/system/autogrocery.service"
+cat "$TIMER_FILE" | ssh "$HOST" "sudo tee /etc/systemd/system/autogrocery.timer"
 
 echo "  Reloading systemd and enabling timer..."
 ssh "$HOST" "sudo systemctl daemon-reload && sudo systemctl enable --now autogrocery.timer"
