@@ -5,38 +5,39 @@ import (
 	"time"
 
 	"autoGrocery/internal"
+	"autoGrocery/internal/flow"
 	"autoGrocery/internal/google/sh"
 	"autoGrocery/pkg/constants"
 )
 
 // ---------------------------------------------------------------------------
-// Tests for parseCurrentTimeOverride
+// Tests for flow.ParseCurrentTimeOverride
 // ---------------------------------------------------------------------------
 
 func TestParseCurrentTimeOverride_CustomDate(t *testing.T) {
 	dateStr := "15-06-2024"
-	result := parseCurrentTimeOverride(&dateStr)
+	result := flow.ParseCurrentTimeOverride(&dateStr)
 	expected := time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC)
 	if !result.Equal(expected) {
-		t.Errorf("parseCurrentTimeOverride(%q) = %v, want %v", dateStr, result, expected)
+		t.Errorf("flow.ParseCurrentTimeOverride(%q) = %v, want %v", dateStr, result, expected)
 	}
 }
 
 func TestParseCurrentTimeOverride_InvalidDate(t *testing.T) {
 	dateStr := "not-a-date"
-	result := parseCurrentTimeOverride(&dateStr)
+	result := flow.ParseCurrentTimeOverride(&dateStr)
 	// Should fall back to time.Now()
 	if result.Year() != time.Now().Year() || result.Month() != time.Now().Month() {
-		t.Errorf("parseCurrentTimeOverride(%q) = %v, expected fallback to current date", dateStr, result)
+		t.Errorf("flow.ParseCurrentTimeOverride(%q) = %v, expected fallback to current date", dateStr, result)
 	}
 }
 
 func TestParseCurrentTimeOverride_Default(t *testing.T) {
 	defaultDate := "01-01-0001"
-	result := parseCurrentTimeOverride(&defaultDate)
+	result := flow.ParseCurrentTimeOverride(&defaultDate)
 	// Should fall back to time.Now() because the default is treated as "no override"
 	if result.Year() != time.Now().Year() || result.Month() != time.Now().Month() {
-		t.Errorf("parseCurrentTimeOverride(%q) = %v, expected fallback to current date", defaultDate, result)
+		t.Errorf("flow.ParseCurrentTimeOverride(%q) = %v, expected fallback to current date", defaultDate, result)
 	}
 }
 
@@ -55,16 +56,16 @@ func TestParseCurrentTimeOverride_EdgeOfYear(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := parseCurrentTimeOverride(&tt.dateStr)
+			result := flow.ParseCurrentTimeOverride(&tt.dateStr)
 			if result.Year() != tt.wantYear || result.Month() != tt.wantMonth || result.Day() != tt.wantDay {
-				t.Errorf("parseCurrentTimeOverride(%q) = %v, want %v/%v/%d", tt.dateStr, result, tt.wantYear, tt.wantMonth, tt.wantDay)
+				t.Errorf("flow.ParseCurrentTimeOverride(%q) = %v, want %v/%v/%d", tt.dateStr, result, tt.wantYear, tt.wantMonth, tt.wantDay)
 			}
 		})
 	}
 }
 
 // ---------------------------------------------------------------------------
-// Tests for parseStoreOverride
+// Tests for flow.ParseStoreOverride
 // ---------------------------------------------------------------------------
 
 func TestParseStoreOverride(t *testing.T) {
@@ -127,12 +128,12 @@ func TestParseStoreOverride(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := parseStoreOverride(&tt.input)
+			result := flow.ParseStoreOverride(&tt.input)
 			if len(result) != tt.wantLen {
-				t.Errorf("parseStoreOverride(%q) length = %d, want %d", tt.input, len(result), tt.wantLen)
+				t.Errorf("flow.ParseStoreOverride(%q) length = %d, want %d", tt.input, len(result), tt.wantLen)
 			}
 			if tt.wantFirst != "" && result[0] != tt.wantFirst {
-				t.Errorf("parseStoreOverride(%q)[0] = %q, want %q", tt.input, result[0], tt.wantFirst)
+				t.Errorf("flow.ParseStoreOverride(%q)[0] = %q, want %q", tt.input, result[0], tt.wantFirst)
 			}
 			if len(tt.wantContains) > 0 {
 				for _, store := range tt.wantContains {
@@ -144,7 +145,7 @@ func TestParseStoreOverride(t *testing.T) {
 						}
 					}
 					if !found {
-						t.Errorf("parseStoreOverride(%q) missing store %q", tt.input, store)
+						t.Errorf("flow.ParseStoreOverride(%q) missing store %q", tt.input, store)
 					}
 				}
 			}
@@ -153,7 +154,7 @@ func TestParseStoreOverride(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Tests for getSheetName
+// Tests for flow.GetSheetName
 // ---------------------------------------------------------------------------
 
 func TestGetSheetName_TestMode(t *testing.T) {
@@ -161,9 +162,9 @@ func TestGetSheetName_TestMode(t *testing.T) {
 	constants.TestMode = true
 	defer func() { constants.TestMode = original }()
 
-	result := getSheetName(2024, time.June)
+	result := flow.GetSheetName(2024, time.June)
 	if result != "testpage" {
-		t.Errorf("getSheetName(2024, June) in test mode = %q, want %q", result, "testpage")
+		t.Errorf("flow.GetSheetName(2024, June) in test mode = %q, want %q", result, "testpage")
 	}
 }
 
@@ -172,10 +173,10 @@ func TestGetSheetName_ProdMode(t *testing.T) {
 	constants.TestMode = false
 	defer func() { constants.TestMode = original }()
 
-	result := getSheetName(2024, time.June)
+	result := flow.GetSheetName(2024, time.June)
 	expected := "Junio 24"
 	if result != expected {
-		t.Errorf("getSheetName(2024, June) = %q, want %q", result, expected)
+		t.Errorf("flow.GetSheetName(2024, June) = %q, want %q", result, expected)
 	}
 }
 
@@ -184,10 +185,10 @@ func TestGetSheetName_ProdModeJanuary(t *testing.T) {
 	constants.TestMode = false
 	defer func() { constants.TestMode = original }()
 
-	result := getSheetName(2025, time.January)
+	result := flow.GetSheetName(2025, time.January)
 	expected := "Enero 25"
 	if result != expected {
-		t.Errorf("getSheetName(2025, January) = %q, want %q", result, expected)
+		t.Errorf("flow.GetSheetName(2025, January) = %q, want %q", result, expected)
 	}
 }
 
@@ -196,10 +197,10 @@ func TestGetSheetName_ProdModeDecember(t *testing.T) {
 	constants.TestMode = false
 	defer func() { constants.TestMode = original }()
 
-	result := getSheetName(2024, time.December)
+	result := flow.GetSheetName(2024, time.December)
 	expected := "Diciembre 24"
 	if result != expected {
-		t.Errorf("getSheetName(2024, December) = %q, want %q", result, expected)
+		t.Errorf("flow.GetSheetName(2024, December) = %q, want %q", result, expected)
 	}
 }
 
@@ -208,10 +209,10 @@ func TestGetSheetName_YearModulo(t *testing.T) {
 	constants.TestMode = false
 	defer func() { constants.TestMode = original }()
 
-	result := getSheetName(2099, time.March)
+	result := flow.GetSheetName(2099, time.March)
 	expected := "Marzo 99"
 	if result != expected {
-		t.Errorf("getSheetName(2099, March) = %q, want %q", result, expected)
+		t.Errorf("flow.GetSheetName(2099, March) = %q, want %q", result, expected)
 	}
 }
 
@@ -220,9 +221,9 @@ func TestGetSheetName_YearModulo(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestCombineTickets_EmptyMap(t *testing.T) {
-	result := CombineTickets(map[string][]internal.Ticket{})
+	result := flow.CombineTickets(map[string][]internal.Ticket{})
 	if len(result) != 0 {
-		t.Errorf("CombineTickets(empty) = %v, want []", result)
+		t.Errorf("flow.CombineTickets(empty) = %v, want []", result)
 	}
 }
 
@@ -232,9 +233,9 @@ func TestCombineTickets_SingleStore(t *testing.T) {
 			{Date: time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC), Id: "T1", Total: 25.50},
 		},
 	}
-	result := CombineTickets(tickets)
+	result := flow.CombineTickets(tickets)
 	if len(result) != 1 || result[0].Id != "T1" {
-		t.Errorf("CombineTickets(single store) = %+v, want [T1]", result)
+		t.Errorf("flow.CombineTickets(single store) = %+v, want [T1]", result)
 	}
 }
 
@@ -297,9 +298,9 @@ func TestMergeAllTickets(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := MergeAllTickets(tt.sheet, tt.tickets)
+			result := flow.MergeAllTickets(tt.sheet, tt.tickets)
 			if len(result) != tt.wantLen {
-				t.Fatalf("MergeAllTickets() returned %d entries, want %d", len(result), tt.wantLen)
+				t.Fatalf("flow.MergeAllTickets() returned %d entries, want %d", len(result), tt.wantLen)
 			}
 			for i, wantId := range tt.wantIds {
 				if result[i].Id != wantId {
@@ -325,10 +326,10 @@ func TestMergeAllTickets_StableSortSameDate(t *testing.T) {
 		{Date: sameDate, Id: "T3", Store: "DIA", Items: internal.Items{{Name: "C", Amount: 1, Price: 1.0}}},
 		{Date: sameDate, Id: "T1", Store: "MERCADONA", Items: internal.Items{{Name: "A", Amount: 1, Price: 2.0}}},
 	}
-	result := MergeAllTickets([]sh.Entry{}, newTickets)
+	result := flow.MergeAllTickets([]sh.Entry{}, newTickets)
 	// SliceStable preserves original order for equal elements
 	if result[0].Id != "T3" || result[1].Id != "T1" {
-		t.Errorf("MergeAllTickets(stable sort) = [%s, %s], want [T3, T1]", result[0].Id, result[1].Id)
+		t.Errorf("flow.MergeAllTickets(stable sort) = [%s, %s], want [T3, T1]", result[0].Id, result[1].Id)
 	}
 }
 
@@ -379,9 +380,9 @@ func TestCombineTickets(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := CombineTickets(tt.input)
+			result := flow.CombineTickets(tt.input)
 			if len(result) != tt.wantLen {
-				t.Fatalf("CombineTickets() returned %d tickets, want %d", len(result), tt.wantLen)
+				t.Fatalf("flow.CombineTickets() returned %d tickets, want %d", len(result), tt.wantLen)
 			}
 			for i, wantId := range tt.wantIds {
 				if result[i].Id != wantId {

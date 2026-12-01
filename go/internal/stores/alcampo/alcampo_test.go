@@ -1,7 +1,7 @@
 package alcampo
 
 import (
-	"autoGrocery/internal/flow"
+	"autoGrocery/internal/flow/types"
 	"autoGrocery/internal/ocr"
 	"testing"
 	"time"
@@ -62,7 +62,7 @@ func TestLoadItemList_SingleItem(t *testing.T) {
 	foundItems := map[string]int{
 		"Apple": 2,
 	}
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Apple": {Price: 1.50},
 	}
 	items := loadItemList(foundItems, knownItems)
@@ -88,7 +88,7 @@ func TestLoadItemList_MultipleItems(t *testing.T) {
 		"Apple": 1,
 		"Bread": 2,
 	}
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Apple": {Price: 1.50},
 		"Bread": {Price: 2.00},
 	}
@@ -117,7 +117,7 @@ func TestLoadItemList_MultipleItems(t *testing.T) {
 
 func TestLoadItemList_Empty(t *testing.T) {
 	foundItems := map[string]int{}
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Apple": {Price: 1.50},
 	}
 	items := loadItemList(foundItems, knownItems)
@@ -130,7 +130,7 @@ func TestLoadItemList_KnownItemMissing(t *testing.T) {
 	foundItems := map[string]int{
 		"UnknownItem": 1,
 	}
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Apple": {Price: 1.50},
 	}
 	items := loadItemList(foundItems, knownItems)
@@ -191,7 +191,7 @@ func TestAlcampoIsValidRawTicket_WrongStore(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestAlcampoGetTicketItems_ValidSingleItem(t *testing.T) {
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Apple": {Price: 1.50},
 	}
 
@@ -214,7 +214,7 @@ func TestAlcampoGetTicketItems_ValidSingleItem(t *testing.T) {
 }
 
 func TestAlcampoGetTicketItems_ValidMultipleItems(t *testing.T) {
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Apple": {Price: 1.50},
 		"Bread": {Price: 2.00},
 	}
@@ -239,7 +239,7 @@ func TestAlcampoGetTicketItems_ValidMultipleItems(t *testing.T) {
 }
 
 func TestAlcampoGetTicketItems_TotalMismatch(t *testing.T) {
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Apple": {Price: 1.50},
 	}
 
@@ -259,7 +259,7 @@ func TestAlcampoGetTicketItems_TotalMismatch(t *testing.T) {
 }
 
 func TestAlcampoGetTicketItems_UnrecognizedItem(t *testing.T) {
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Apple": {Price: 1.50},
 	}
 
@@ -277,7 +277,7 @@ func TestAlcampoGetTicketItems_UnrecognizedItem(t *testing.T) {
 }
 
 func TestAlcampoGetTicketItems_PriceParseError(t *testing.T) {
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Apple": {Price: 1.50},
 	}
 
@@ -295,7 +295,7 @@ func TestAlcampoGetTicketItems_PriceParseError(t *testing.T) {
 }
 
 func TestAlcampoGetTicketItems_NoTOTLine(t *testing.T) {
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Apple": {Price: 1.50},
 	}
 
@@ -317,7 +317,7 @@ func TestAlcampoGetTicketItems_NoTOTLine(t *testing.T) {
 }
 
 func TestAlcampoGetTicketItems_TOTWithoutTARJETA(t *testing.T) {
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Apple": {Price: 1.50},
 	}
 
@@ -339,7 +339,7 @@ func TestAlcampoGetTicketItems_TOTWithoutTARJETA(t *testing.T) {
 }
 
 func TestAlcampoGetTicketItems_TotalMatchAllChecks(t *testing.T) {
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Apple": {Price: 1.50},
 		"Bread": {Price: 2.00},
 	}
@@ -371,7 +371,7 @@ func TestAlcampoGetTicketDetails_Success(t *testing.T) {
 	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 	ticketDate := now.AddDate(0, 0, -7)
 
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Apple": {Price: 1.50},
 	}
 
@@ -405,7 +405,7 @@ func TestAlcampoGetTicketDetails_TotalMismatch(t *testing.T) {
 	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 	ticketDate := now.AddDate(0, 0, -7)
 
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Apple": {Price: 1.50},
 	}
 
@@ -431,7 +431,7 @@ func TestAlcampoGetTicketDetails_NilOCR(t *testing.T) {
 	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 	ticketDate := now.AddDate(0, 0, -7)
 
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Apple": {Price: 1.50},
 	}
 
@@ -445,7 +445,7 @@ func TestAlcampoGetTicketDetails_EmptyLines(t *testing.T) {
 	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 	ticketDate := now.AddDate(0, 0, -7)
 
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Apple": {Price: 1.50},
 	}
 
@@ -462,7 +462,7 @@ func TestAlcampoGetTicketDetails_UsesTicketId(t *testing.T) {
 	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 	ticketDate := now.AddDate(0, 0, -7)
 
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Apple": {Price: 1.50},
 	}
 

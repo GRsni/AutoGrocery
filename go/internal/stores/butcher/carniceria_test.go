@@ -1,7 +1,7 @@
 package butcher
 
 import (
-	"autoGrocery/internal/flow"
+	"autoGrocery/internal/flow/types"
 	"autoGrocery/internal/ocr"
 	"autoGrocery/pkg/constants"
 	"testing"
@@ -138,7 +138,7 @@ func TestGetItemData_SmallDeltaWarning(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestGetTicketItems_ValidButcherTicket(t *testing.T) {
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Chuleta de cerdo": {Price: 5.50},
 		"Lomo de ternera":  {Price: 12.00},
 	}
@@ -201,7 +201,7 @@ func TestGetTicketItems_ValidButcherTicket(t *testing.T) {
 }
 
 func TestGetTicketItems_ItemCountMismatch(t *testing.T) {
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Chuleta": {Price: 5.50},
 	}
 
@@ -232,7 +232,7 @@ func TestGetTicketItems_ItemCountMismatch(t *testing.T) {
 }
 
 func TestGetTicketItems_TotalPriceMismatch(t *testing.T) {
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Chuleta": {Price: 5.50},
 	}
 
@@ -262,7 +262,7 @@ func TestGetTicketItems_TotalPriceMismatch(t *testing.T) {
 }
 
 func TestGetTicketItems_NoRecognizedItems(t *testing.T) {
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Chuleta": {Price: 5.50},
 	}
 
@@ -295,7 +295,7 @@ func TestGetTicketItems_NoRecognizedItems(t *testing.T) {
 }
 
 func TestGetTicketItems_EmptyLines(t *testing.T) {
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Chuleta": {Price: 5.50},
 	}
 
@@ -317,7 +317,7 @@ func TestGetTicketDetails_Success(t *testing.T) {
 	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 	ticketDate := now.AddDate(0, 0, -7)
 
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Chuleta": {Price: 5.50},
 	}
 
@@ -368,7 +368,7 @@ func TestGetTicketDetails_ItemCountMismatch(t *testing.T) {
 	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 	ticketDate := now.AddDate(0, 0, -7)
 
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Chuleta": {Price: 5.50},
 	}
 
@@ -404,7 +404,7 @@ func TestGetTicketDetails_TotalMismatch(t *testing.T) {
 	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 	ticketDate := now.AddDate(0, 0, -7)
 
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Chuleta": {Price: 5.50},
 	}
 
@@ -441,7 +441,7 @@ func TestGetTicketDetails_NilOCRResponse(t *testing.T) {
 	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 	ticketDate := now.AddDate(0, 0, -7)
 
-	knownItems := flow.StoreItems{
+	knownItems := types.StoreItems{
 		"Chuleta": {Price: 5.50},
 	}
 

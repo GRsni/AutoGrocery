@@ -1,104 +1,338 @@
 package flow
 
 import (
+	"autoGrocery/internal"
+	"autoGrocery/internal/flow/types"
+	"autoGrocery/internal/google/gm"
+	"autoGrocery/internal/google/sh"
+	"autoGrocery/internal/stores/alcampo"
+	"autoGrocery/internal/stores/butcher"
+	"autoGrocery/internal/stores/carrefour"
+	"autoGrocery/internal/stores/dia"
+	"autoGrocery/internal/stores/mercadona"
+	"autoGrocery/internal/token"
 	"autoGrocery/pkg/constants"
-	"autoGrocery/utils"
-	"encoding/json"
+	"context"
 	"fmt"
 	"log/slog"
-	"os"
+	"maps"
+	"slices"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/adrg/strutil"
-	"github.com/adrg/strutil/metrics"
 	"google.golang.org/api/gmail/v1"
+	"google.golang.org/api/sheets/v4"
 )
 
-type StoreItem struct {
-	Price float64 `json:"price"`
+// Re-export types so existing callers (tests, other packages) don't break.
+type StoreItem     = types.StoreItem
+type Listable      = types.Listable
+type StoreItems    = types.StoreItems
+type Stores        = types.Stores
+type Match         = types.Match
+
+// Re-export functions for backward compatibility.
+var LoadKnownStoreItems = types.LoadKnownStoreItems
+var GetTicketInfo       = types.GetTicketInfo
+var BestMatch           = types.BestMatch
+var BestMatchFromStrings = types.BestMatchFromStrings
+
+const CredsFilePath = "config/credentials/secrets.json"
+const TokenFilePath = "config/credentials/token.json"
+const CookiesPath = "config/credentials/cookies-www-dia-es.txt"
+const SheetReadRange = "A2:F300"
+
+// Config holds all parameters needed for the full ticket-fetching pipeline.
+type Config struct {
+	Stores         []string
+	StartTime      time.Time
+	CredsPath      string
+	TokenPath      string
+	CookiesPath    string
+	KnownItems     string
+	SheetReadRange string
 }
 
-type Listable interface {
-	ToNameList() []string
-	ToPriceList() []float64
+// parseCurrentTimeOverride parses the -start flag date string.
+// Returns the parsed time or falls back to now().
+func ParseCurrentTimeOverride(startDate *string) time.Time {
+	var currentTime time.Time
+
+	if *startDate != "01-01-0001" {
+		slog.Debug("Start date provided", "DATE", *startDate)
+		parsedDateOverride, err := time.Parse("02-01-2006", *startDate)
+		slog.Info(parsedDateOverride.String())
+		if err != nil {
+			slog.Info("Unable to parse date override, defaulting to today")
+			currentTime = time.Now()
+		} else {
+			currentTime = parsedDateOverride
+		}
+	} else {
+		currentTime = time.Now()
+	}
+	return currentTime
 }
 
-type StoreItems map[string]StoreItem
-
-func (items StoreItems) ToNameList() []string {
-	names := make([]string, 0)
-	for name := range items {
-		names = append(names, name)
-	}
-	return names
-}
-
-func (items StoreItems) ToPriceList() []float64 {
-	prices := make([]float64, 0)
-	for _, item := range items {
-		prices = append(prices, item.Price)
-	}
-	return prices
-}
-
-type Stores map[string]StoreItems
-
-type Match struct {
-	Name  string
-	Score float64
-}
-
-func LoadKnownStoreItems(filePath string) (Stores, error) {
-	b, err := os.ReadFile(filePath)
-	if err != nil {
-		return nil, fmt.Errorf("unable to read excluded Ids file: %w", err)
-	}
-	var items Stores
-	if err := json.Unmarshal(b, &items); err != nil {
-		slog.Info("Failed to unmarshal excluded ids", "ERROR", err)
-		return nil, err
+// parseStoreOverride parses the -stores flag.
+// Expands special keywords (OCR, DIGITAL) and validates against known stores.
+func ParseStoreOverride(stores *string) []string {
+	if *stores == "" {
+		return constants.AllStores
 	}
 
-	return items, nil
-}
-
-func GetTicketInfo(m *gmail.Message) (time.Time, float64, error) {
-	if m == nil || m.Payload == nil {
-		return time.Time{}, 0.0, fmt.Errorf("nil message or payload")
-	}
-
-	if len(m.Payload.Headers) < 4 {
-		return time.Time{}, 0.0, fmt.Errorf("ticket subject has fewer than 4 headers: %d", len(m.Payload.Headers))
-	}
-	subject := strings.ToUpper(m.Payload.Headers[3].Value)
-	parts := strings.Split(subject, " ")
-	if len(parts) < 4 {
-		return time.Time{}, 0.0, fmt.Errorf("ticket subject does not have all required parts %s", subject)
-	}
-	ticketDate, err := time.Parse(constants.GmailTicketDateFormat, parts[2])
-	if err != nil {
-		return time.Time{}, 0.0, fmt.Errorf("unable to parse date from subject: %v", err)
-	}
-	ticketTotal := utils.ParsePrice(parts[3])
-	return ticketDate, ticketTotal, nil
-
-}
-
-func BestMatch(input string, knownItems StoreItems, threshold float64) (Match, bool) {
-	return BestMatchFromStrings(input, knownItems.ToNameList(), threshold)
-}
-
-func BestMatchFromStrings(input string, names []string, threshold float64) (Match, bool) {
-	lev := metrics.NewLevenshtein()
-	in := utils.Normalize(input)
-
-	best := Match{}
-	for _, n := range names {
-		score := strutil.Similarity(in, utils.Normalize(n), lev) // 0..1
-		if score > best.Score {
-			best = Match{Name: n, Score: score}
+	storeList := make([]string, 0)
+	parsedStores := strings.SplitSeq(strings.TrimSpace(*stores), ",")
+	for store := range parsedStores {
+		switch store {
+		case "OCR":
+			storeList = append(storeList, constants.OCRStores...)
+		case "DIGITAL":
+			storeList = append(storeList, constants.DigitalStores...)
+		}
+		if slices.Contains(constants.AllStores, store) {
+			storeList = append(storeList, store)
 		}
 	}
-	return best, best.Score >= threshold
+	if len(storeList) > 0 {
+		return storeList
+	}
+	return constants.AllStores
+}
+
+// GetSheetName builds the sheet page name from year and month.
+// In test mode, returns "testpage".
+func GetSheetName(currentYear int, currentMonth time.Month) string {
+	var sheetPageName string
+	if constants.TestMode {
+		sheetPageName = "testpage"
+	} else {
+		yearStr := fmt.Sprintf("%02d", currentYear%100)
+		sheetPageName = fmt.Sprintf("%s %s", string(constants.FromTimeMonth(currentMonth)), yearStr)
+	}
+	return sheetPageName
+}
+
+// uploadNewTickets uploads all entries to Google Sheets.
+func uploadNewTickets(newEntryList []sh.Entry, sheetsManager sh.Manager) {
+	if err := sh.WriteAllTickets(sheetsManager, newEntryList); err != nil {
+		slog.Warn("Failed to upload tickets to sheet (tickets were scraped successfully)", "ERROR", err)
+	}
+}
+
+// getexistingEntries returns existing entries for a store, or a fake entry if none exist.
+func getexistingEntries(allEntries []sh.Entry, store string, firstOfMonth time.Time) []sh.Entry {
+	if len(allEntries) == 0 {
+		slog.Info("No last ticket found for store, using first of month date", "STORE", store, "DATE", firstOfMonth)
+		fakeEntry := sh.Entry{Id: "FAKE", Date: firstOfMonth, Total: 0}
+		return []sh.Entry{fakeEntry}
+	}
+
+	slog.Info("Last ticket found for store, using all entries", "STORE", store)
+	return allEntries
+}
+
+// CombineTickets flattens a map of tickets by store into a single sorted slice.
+func CombineTickets(allTickets map[string][]internal.Ticket) []internal.Ticket {
+	ticketList := make([]internal.Ticket, 0)
+
+	fetchedStores := make([]string, 0, len(allTickets))
+	for k := range allTickets {
+		fetchedStores = append(fetchedStores, k)
+	}
+
+	for _, shop := range fetchedStores {
+		ticketList = append(ticketList, allTickets[shop]...)
+	}
+
+	sort.SliceStable(ticketList, func(i, j int) bool {
+		return ticketList[i].Date.Before(ticketList[j].Date)
+	})
+
+	return ticketList
+}
+
+// MergeAllTickets merges sheet entries with new tickets and computes row numbers.
+func MergeAllTickets(sheetEntries []sh.Entry, newTickets []internal.Ticket) []sh.Entry {
+	allEntries := make([]sh.Entry, 0)
+	allEntries = append(allEntries, sheetEntries...)
+
+	for _, ticket := range newTickets {
+		allEntries = append(allEntries, ticket.ToEntry(0))
+	}
+
+	sort.SliceStable(allEntries, func(i, j int) bool {
+		return allEntries[i].Date.Before(allEntries[j].Date)
+	})
+
+	var firstRow = sh.HeaderSize
+	for i := range allEntries {
+		allEntries[i].FirstRow = firstRow
+		allEntries[i].LastRow = allEntries[i].FirstRow + len(allEntries[i].Items)
+		firstRow = allEntries[i].LastRow + 1
+	}
+
+	return allEntries
+}
+
+// getTicketsForStore dispatches to the appropriate store-specific fetcher.
+func getTicketsForStore(ctx context.Context, gmManager gm.Manager, store string, existingEntries []sh.Entry, excluded internal.Excluded, knownItems Stores) []internal.Ticket {
+	var newFoundTickets []internal.Ticket
+	switch store {
+	case constants.MERCADONA:
+		newFoundTickets = getMercadonaTickets(ctx, gmManager, existingEntries, excluded)
+	case constants.DIA:
+		newFoundTickets = getDiaTickets(ctx, sh.Entries(existingEntries), excluded)
+	case constants.CARREFOUR:
+		newFoundTickets = getCarrefourTickets(ctx, gmManager, sh.Entries(existingEntries), excluded)
+	case constants.ALCAMPO:
+		newFoundTickets = getAlcampoTickets(ctx, gmManager, sh.Entries(existingEntries), excluded, knownItems[store])
+	case constants.CARNICERIA:
+		newFoundTickets = getCarniceriaTickets(ctx, gmManager, sh.Entries(existingEntries), excluded, knownItems[store])
+	case constants.RODAL_CASH, constants.SUPER_CARMELA:
+		newFoundTickets = getOCRTickets(ctx, gmManager, sh.Entries(existingEntries), excluded)
+	}
+	slog.Info("Found new tickets", "TICKETS", len(newFoundTickets), "STORE", store)
+	return newFoundTickets
+}
+
+func getMercadonaTickets(ctx context.Context, manager gm.Manager, existingEntries []sh.Entry, excluded internal.Excluded) []internal.Ticket {
+	tickets := mercadona.GetTicketList(ctx, manager, sh.Entries(existingEntries), excluded.MercadonaIds)
+	return tickets
+}
+
+func getDiaTickets(ctx context.Context, existingEntries sh.Entries, excluded internal.Excluded) []internal.Ticket {
+	page, cleanup, err := dia.LoginToDia(ctx, CredsFilePath, CookiesPath)
+	if err != nil {
+		slog.Warn("Unable to fetch tickets from DIA", "ERROR", err)
+		if cleanup != nil {
+			cleanup()
+		}
+		return []internal.Ticket{}
+	}
+	newDiaTickets := dia.GetTicketList(ctx, page, existingEntries, excluded.DiaIDs)
+	cleanup()
+	page.Close()
+	return newDiaTickets
+}
+
+func getCarrefourTickets(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excluded internal.Excluded) []internal.Ticket {
+	page, cleanup, err := carrefour.LoginToCarrefour(ctx, manager, CredsFilePath)
+	if err != nil {
+		cleanup()
+		return []internal.Ticket{}
+	}
+	newTickets := carrefour.GetTicketList(page, existingEntries, excluded.CarrefourIds)
+	cleanup()
+	page.Close()
+	return newTickets
+}
+
+func getAlcampoTickets(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excluded internal.Excluded, knownItems StoreItems) []internal.Ticket {
+	tickets := alcampo.GetTicketList(ctx, manager, existingEntries, excluded.AlcampoIds, knownItems)
+	return tickets
+}
+
+func getCarniceriaTickets(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excluded internal.Excluded, knownItems StoreItems) []internal.Ticket {
+	tickets := butcher.GetTicketList(ctx, manager, existingEntries, excluded.AlcampoIds, knownItems)
+	return tickets
+}
+
+func getOCRTickets(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excluded internal.Excluded) []internal.Ticket {
+	// placeholder until new stores are implemented
+	return nil
+}
+
+// getAllTicketsFromStores fetches tickets from all stores concurrently.
+func getAllTicketsFromStores(ctx context.Context, gmManager gm.Manager, sheetEntries []sh.Entry, firstOfMonth time.Time, storesToFetch []string, knownItems Stores) map[string][]internal.Ticket {
+	allTickets := make(map[string][]internal.Ticket)
+
+	excluded, errLoadExcluded := internal.LoadExcluded("config/excluded.json")
+	if errLoadExcluded != nil {
+		slog.Warn("Unable to load excluded Ids", "ERROR", errLoadExcluded)
+		return allTickets
+	}
+
+	results := make(chan map[string][]internal.Ticket, len(storesToFetch))
+	var wg sync.WaitGroup
+
+	for _, store := range storesToFetch {
+		wg.Add(1)
+		go func(store string) {
+			defer wg.Done()
+			select {
+			case <-ctx.Done():
+				results <- map[string][]internal.Ticket{store: {}}
+				return
+			default:
+			}
+			lastEntryFromSheets := sh.GetAllStoreEntries(sheetEntries, store)
+			existingEntries := getexistingEntries(lastEntryFromSheets, store, firstOfMonth)
+
+			newFoundTickets := getTicketsForStore(ctx, gmManager, store, existingEntries, excluded, knownItems)
+			results <- map[string][]internal.Ticket{store: newFoundTickets}
+		}(store)
+	}
+
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	for res := range results {
+		maps.Copy(allTickets, res)
+	}
+
+	return allTickets
+}
+
+// Run executes the full ticket-fetching pipeline.
+func Run(ctx context.Context, cfg Config) ([]sh.Entry, error) {
+	// Load known store items (for OCR stores that need item price lookups)
+	items, err := LoadKnownStoreItems(cfg.KnownItems)
+	if err != nil {
+		slog.Warn("Unable to load known store items", "ERROR", err)
+	}
+
+	currentYear, currentMonth, currentDay := cfg.StartTime.Date()
+	slog.Info(fmt.Sprintf("Current date: %d %s %d", currentYear, constants.FromTimeMonth(currentMonth), currentDay))
+
+	sheetPageName := GetSheetName(currentYear, currentMonth)
+
+	firstOfMonth := time.Date(currentYear, currentMonth, 1, 0, 0, 0, 0, time.Now().Location())
+
+	oAuthConfig := token.GetOauthConfig(cfg.CredsPath, sheets.SpreadsheetsScope, gmail.MailGoogleComScope)
+
+	gmailManager := gm.GetGmailManager(ctx, oAuthConfig, cfg.TokenPath)
+
+	sheetsManager := sh.GetSheetManager(ctx, oAuthConfig, cfg.TokenPath, cfg.CredsPath, sheetPageName)
+
+	slog.Debug("Fetching date column data from " + cfg.SheetReadRange)
+
+	ticketsFromSheet, err := sh.GetSheetTicketList(sheetsManager, cfg.SheetReadRange)
+	if err != nil {
+		slog.Warn("Could not load tickets from sheet (will scrape without dedup)", "ERROR", err)
+		ticketsFromSheet = []sh.Entry{}
+	} else {
+		slog.Info(fmt.Sprintf("Fetched %d tickets for %v %v %v", len(ticketsFromSheet), currentYear, constants.FromTimeMonth(currentMonth), currentDay))
+	}
+
+	newTicketsMap := getAllTicketsFromStores(ctx, gmailManager, ticketsFromSheet, firstOfMonth, cfg.Stores, items)
+
+	newTicketsList := CombineTickets(newTicketsMap)
+
+	if len(newTicketsList) == 0 {
+		slog.Info("No new tickets were loaded from stores, exiting early")
+		return []sh.Entry{}, nil
+	}
+
+	slog.Info("New tickets collected", "TICKETS", newTicketsList)
+
+	combinedEntries := MergeAllTickets(ticketsFromSheet, newTicketsList)
+
+	uploadNewTickets(combinedEntries, sheetsManager)
+
+	return combinedEntries, nil
 }

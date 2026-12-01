@@ -2,7 +2,7 @@ package butcher
 
 import (
 	"autoGrocery/internal"
-	"autoGrocery/internal/flow"
+	"autoGrocery/internal/flow/types"
 	"autoGrocery/internal/google/gm"
 	"autoGrocery/internal/google/sh"
 	"autoGrocery/internal/ocr"
@@ -20,14 +20,14 @@ import (
 const GmailLabelId = "Label_7244902954314833739"
 const TicketHeaderRows = 13
 
-func GetTicketList(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excludedIds []string, knownItems flow.StoreItems) []internal.Ticket {
+func GetTicketList(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excludedIds []string, knownItems types.StoreItems) []internal.Ticket {
 
 	messages := gm.GetMessagesFromLabel(ctx, manager, GmailLabelId)
 	tickets := make([]internal.Ticket, 0, len(messages))
 
 	for _, message := range messages {
 
-		ticketDate, ticketTotal, err := flow.GetTicketInfo(message)
+		ticketDate, ticketTotal, err := types.GetTicketInfo(message)
 		if err != nil {
 			slog.Warn("Error while parsing date", "ERROR", err, "STORE", constants.ALCAMPO)
 			continue
@@ -79,19 +79,19 @@ func isValidRawTicket(text *ocr.OCRResponse) bool {
 		return false
 	}
 	firstLineParts := strings.Split(text.Lines[0].Text, " ")
-	_, firstLineMatch := flow.BestMatchFromStrings("CARNICERIA", firstLineParts, 0.9)
+	_, firstLineMatch := types.BestMatchFromStrings("CARNICERIA", firstLineParts, 0.9)
 
 	secondLineParts := strings.Split(text.Lines[1].Text, " ")
 	if len(secondLineParts) < 2 {
 		return false
 	}
-	_, firstNamePartMatch := flow.BestMatchFromStrings("JOSE", secondLineParts, 0.9)
-	_, secondNamePartMatch := flow.BestMatchFromStrings("MARI", secondLineParts, 0.9)
+	_, firstNamePartMatch := types.BestMatchFromStrings("JOSE", secondLineParts, 0.9)
+	_, secondNamePartMatch := types.BestMatchFromStrings("MARI", secondLineParts, 0.9)
 
 	return firstLineMatch && firstNamePartMatch && secondNamePartMatch
 }
 
-func getTicketDetails(ocrData *ocr.OCRResponse, knownItems flow.StoreItems, ticketId string, date time.Time, subjectTotal float64) *internal.Ticket {
+func getTicketDetails(ocrData *ocr.OCRResponse, knownItems types.StoreItems, ticketId string, date time.Time, subjectTotal float64) *internal.Ticket {
 	if ocrData == nil || len(ocrData.Lines) == 0 {
 		slog.Warn("Nil or empty OCR response, skipping ticket", "STORE", constants.CARNICERIA)
 		return nil
@@ -110,7 +110,7 @@ func getTicketDetails(ocrData *ocr.OCRResponse, knownItems flow.StoreItems, tick
 	return &internal.Ticket{Store: constants.CARNICERIA, Id: ticketId, Items: items, Total: subjectTotal, Date: date}
 }
 
-func getTicketItems(lines []ocr.OCRLine, knownItems flow.StoreItems, subjectTotal float64) (internal.Items, error) {
+func getTicketItems(lines []ocr.OCRLine, knownItems types.StoreItems, subjectTotal float64) (internal.Items, error) {
 	var items internal.Items
 
 	for i := TicketHeaderRows; i < len(lines); i += 2 {
@@ -118,7 +118,7 @@ func getTicketItems(lines []ocr.OCRLine, knownItems flow.StoreItems, subjectTota
 
 		lineParts := strings.Split(line.Text, " ")
 
-		_, hasTotalString := flow.BestMatchFromStrings("TOTAL", lineParts, constants.DefaultFuzzyMatchThreshold)
+		_, hasTotalString := types.BestMatchFromStrings("TOTAL", lineParts, constants.DefaultFuzzyMatchThreshold)
 		if hasTotalString {
 			slog.Info("Found end of ticket, returning item list", "STORE", constants.CARNICERIA)
 			numItems, err := strconv.Atoi(lineParts[1])
@@ -136,7 +136,7 @@ func getTicketItems(lines []ocr.OCRLine, knownItems flow.StoreItems, subjectTota
 
 		}
 
-		matchedName, goodMatch := flow.BestMatch(line.Text, knownItems, constants.DefaultFuzzyMatchThreshold)
+		matchedName, goodMatch := types.BestMatch(line.Text, knownItems, constants.DefaultFuzzyMatchThreshold)
 		if !goodMatch {
 			slog.Debug("Item not recognized, skipping row", "ITEM", line.Text, "STORE", constants.ALCAMPO)
 			continue

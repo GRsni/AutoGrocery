@@ -2,7 +2,7 @@ package alcampo
 
 import (
 	"autoGrocery/internal"
-	"autoGrocery/internal/flow"
+	"autoGrocery/internal/flow/types"
 	"autoGrocery/internal/google/gm"
 	"autoGrocery/internal/google/sh"
 	"autoGrocery/internal/ocr"
@@ -20,14 +20,14 @@ import (
 const GmailLabelId = "Label_7263154710869285617"
 const TicketHeaderRows = 2
 
-func GetTicketList(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excludedIds []string, knownItems flow.StoreItems) []internal.Ticket {
+func GetTicketList(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excludedIds []string, knownItems types.StoreItems) []internal.Ticket {
 
 	messages := gm.GetMessagesFromLabel(ctx, manager, GmailLabelId)
 	tickets := make([]internal.Ticket, 0, len(messages))
 
 	for _, message := range messages {
 
-		ticketDate, ticketTotal, err := flow.GetTicketInfo(message)
+		ticketDate, ticketTotal, err := types.GetTicketInfo(message)
 		if err != nil {
 			slog.Warn("Error while parsing date", "ERROR", err, "STORE", constants.ALCAMPO)
 			continue
@@ -80,12 +80,12 @@ func isValidRawTicket(text *ocr.OCRResponse) bool {
 		return false
 	}
 	firstLineParts := strings.Split(text.Lines[0].Text, " ")
-	_, goodMatch := flow.BestMatchFromStrings("ALCAMPO", firstLineParts, 0.9)
+	_, goodMatch := types.BestMatchFromStrings("ALCAMPO", firstLineParts, 0.9)
 
 	return goodMatch
 }
 
-func getTicketDetails(ocrData *ocr.OCRResponse, knownItems flow.StoreItems, ticketId string, date time.Time, subjectTotal float64) *internal.Ticket {
+func getTicketDetails(ocrData *ocr.OCRResponse, knownItems types.StoreItems, ticketId string, date time.Time, subjectTotal float64) *internal.Ticket {
 	if ocrData == nil || len(ocrData.Lines) == 0 {
 		slog.Warn("Nil or empty OCR response, skipping ticket", "STORE", constants.ALCAMPO)
 		return nil
@@ -104,7 +104,7 @@ func getTicketDetails(ocrData *ocr.OCRResponse, knownItems flow.StoreItems, tick
 	return &internal.Ticket{Store: constants.ALCAMPO, Id: ticketId, Items: items, Total: subjectTotal, Date: date}
 }
 
-func getTicketItems(lines []ocr.OCRLine, knownItems flow.StoreItems, subjectTotal float64) (internal.Items, error) {
+func getTicketItems(lines []ocr.OCRLine, knownItems types.StoreItems, subjectTotal float64) (internal.Items, error) {
 	foundItems := make(map[string]int)
 
 	var runningTotal float64
@@ -134,7 +134,7 @@ func getTicketItems(lines []ocr.OCRLine, knownItems flow.StoreItems, subjectTota
 			return nil, fmt.Errorf("unable to find price in row: %s", line.Text)
 		}
 
-		match, goodMatch := flow.BestMatch(itemNameFound, knownItems, constants.DefaultFuzzyMatchThreshold)
+		match, goodMatch := types.BestMatch(itemNameFound, knownItems, constants.DefaultFuzzyMatchThreshold)
 		if !goodMatch {
 			return nil, fmt.Errorf("item not recognized: %s", itemNameFound)
 		}
@@ -161,7 +161,7 @@ func parseItemName(line ocr.OCRLine) (string, error) {
 	return itemNameFound, nil
 }
 
-func loadItemList(foundItems map[string]int, knownItems flow.StoreItems) internal.Items {
+func loadItemList(foundItems map[string]int, knownItems types.StoreItems) internal.Items {
 	items := make([]internal.Item, 0, 1)
 	for item, amount := range foundItems {
 		itemPrice := knownItems[item].Price
