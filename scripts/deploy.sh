@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Build, transfer, and load Docker image on Raspberry Pi
-# Usage: ./deploy/deploy.sh <user@host> [tag] [remote-dest] [--force]
-# Example: ./deploy/deploy.sh user@192.168.1.x autogrocery:latest
-#          ./deploy/deploy.sh user@192.168.1.x autogrocery:v1.2 /mnt/data
-#          ./deploy/deploy.sh user@192.168.1.x --force       (rebuild even if source unchanged)
+# Usage: ./scripts/deploy.sh <user@host> [tag] [remote-dest] [--force]
+# Example: ./scripts/deploy.sh user@192.168.1.x autogrocery:latest
+#          ./scripts/deploy.sh user@192.168.1.x autogrocery:v1.2 /mnt/data
+#          ./scripts/deploy.sh user@192.168.1.x --force       (rebuild even if source unchanged)
 
 set -euo pipefail
 
@@ -44,7 +44,7 @@ compute_source_hash() {
     # Exclude deploy.sh itself — not part of the image, only orchestrates builds
     git -C "$PROJECT_ROOT" ls-files \
         docker/Dockerfile go/go.mod go/go.sum go/cmd/ scripts/ config/ go/internal/ go/pkg/ go/utils/ \
-        -- ':!deploy/deploy.sh' \
+        -- ':!scripts/deploy.sh' \
         2>/dev/null | sort | xargs sha256sum 2>/dev/null | sha256sum | cut -d' ' -f1
 }
 
@@ -102,7 +102,7 @@ if [ "$REMOTE_FREE_KB" -lt "$REQUIRED_KB" ]; then
     echo "  Available: $(( REMOTE_FREE_KB / 1024 )) MB"
     echo "  Required:  $(( REQUIRED_KB / 1024 )) MB"
     echo "  Try a path on a larger filesystem, e.g.:"
-    echo "    ./deploy/deploy.sh $HOST autogrocery:latest /mnt/data"
+    echo "    ./scripts/deploy.sh $HOST autogrocery:latest /mnt/data"
     exit 1
 fi
 

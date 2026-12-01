@@ -38,7 +38,7 @@ docker/                            ← Dockerfile, compose files (.dockerignore)
 scripts/
   full-flow.py                     ← Playwright cookie refresh + Go service runner
 systemd/                           ← autoGrocery.service + .timer for systemd scheduling
-deploy/deploy.sh                   ← Cross-compile Docker image, transfer to Pi, load via systemd
+scripts/deploy.sh                  ← Cross-compile Docker image, transfer to Pi, load via systemd
 ```
 
 ### Data Flow
@@ -169,11 +169,11 @@ The Docker container mounts credentials as read-only volumes from a persistent c
 Builds a cross-compiled ARM64 Docker image, transfers it to the Raspberry Pi, loads it, and sets up systemd.
 
 ```bash
-# Usage: ./deploy/deploy.sh <user@host> [tag] [remote-dest] [--force]
-./deploy/deploy.sh user@192.168.1.x                          # Normal deploy (defaults to ~/autogrocery/ on remote)
-./deploy/deploy.sh user@192.168.1.x autogrocery:v1.2         # Custom tag
-./deploy/deploy.sh user@192.168.1.x --force                  # Force rebuild even if source unchanged
-./deploy/deploy.sh user@192.168.1.x autogrocery:latest /mnt/data  # Custom remote path
+# Usage: ./scripts/deploy.sh <user@host> [tag] [remote-dest] [--force]
+./scripts/deploy.sh user@192.168.1.x                          # Normal deploy (defaults to ~/autogrocery/ on remote)
+./scripts/deploy.sh user@192.168.1.x autogrocery:v1.2         # Custom tag
+./scripts/deploy.sh user@192.168.1.x --force                  # Force rebuild even if source unchanged
+./scripts/deploy.sh user@192.168.1.x autogrocery:latest /mnt/data  # Custom remote path
 ```
 
 To check logs of previous runs, SSH into PI, then run:
