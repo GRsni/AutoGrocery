@@ -161,8 +161,15 @@ func MockElement(text string, textErr error) DiaElement {
 }
 
 // SetHas configures what Has(selector) returns on this element.
+// Deprecated: use SetElement for covariant Element() calls.
 func (m *mockElement) SetHas(selector string, found bool, el DiaElement, err error) {
 	m.hasMap[selector] = elementHasResult{found, el, err}
+}
+
+// SetElement configures what Element(selector) returns on this element.
+// This is the preferred mock method for covariant Element() calls in production code.
+func (m *mockElement) SetElement(selector string, el DiaElement, err error) {
+	m.hasMap[selector] = elementHasResult{false, el, err}
 }
 
 // ClickCount returns how many times MustClick() was called.

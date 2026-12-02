@@ -835,7 +835,7 @@ func TestGetDateAndTotal_WithMockElement_Error(t *testing.T) {
 
 func TestGetItemName_WithMockElement(t *testing.T) {
 	mockRow := MockElement("", nil).(*mockElement)
-	mockRow.SetHas(SelectorProductName, true, MockElement("Apple Juice", nil), nil)
+	mockRow.SetElement(SelectorProductName, MockElement("Apple Juice", nil), nil)
 
 	name := getItemName(mockRow)
 	if name != "Apple Juice" {
@@ -844,19 +844,51 @@ func TestGetItemName_WithMockElement(t *testing.T) {
 }
 
 func TestGetItemQty_WithMockElement(t *testing.T) {
-	// Note: getItemQty uses element.Has() which can't return mock elements
-	// (Has returns *rod.Element from shared interface, DiaElement mocks can't satisfy).
-	// This test is skipped — covered by integration tests.
-	t.Skip("getItemQty uses Has() which can't return mock elements; use Element() instead")
+	// Quantity path — item has a quantity element
+	mockRow := MockElement("", nil).(*mockElement)
+	mockRow.SetElement(SelectorProductQuantity, MockElement("2.500", nil), nil)
+
+	qty, cancelled := getItemQty(mockRow)
+	if qty != 2.5 {
+		t.Errorf("expected qty 2.5, got %f", qty)
+	}
+	if cancelled {
+		t.Error("expected not cancelled")
+	}
+}
+
+func TestGetItemQty_WithMockElement_NoQuantity(t *testing.T) {
+	// Weight fallback — no quantity element, has weight element
+	mockRow := MockElement("", nil).(*mockElement)
+	mockRow.SetElement(SelectorProductWeight, MockElement("1.200", nil), nil)
+
+	qty, cancelled := getItemQty(mockRow)
+	if qty != 1.2 {
+		t.Errorf("expected qty 1.2 from weight, got %f", qty)
+	}
+	if cancelled {
+		t.Error("expected not cancelled")
+	}
 }
 
 func TestGetItemQty_Cancelled_WithMockElement(t *testing.T) {
-	t.Skip("getItemQty uses Has() which can't return mock elements; use Element() instead")
+	// Cancelled item — quantity + cancelled flag
+	mockRow := MockElement("", nil).(*mockElement)
+	mockRow.SetElement(SelectorProductQuantity, MockElement("3.000", nil), nil)
+	mockRow.SetElement(SelectorProductCancelled, MockElement("", nil), nil)
+
+	qty, cancelled := getItemQty(mockRow)
+	if qty != -3.0 {
+		t.Errorf("expected qty -3.0 (cancelled), got %f", qty)
+	}
+	if !cancelled {
+		t.Error("expected cancelled=true")
+	}
 }
 
 func TestGetItemTotal_WithMockElement(t *testing.T) {
 	mockRow := MockElement("", nil).(*mockElement)
-	mockRow.SetHas(SelectorProductAmount, true, MockElement("7.50", nil), nil)
+	mockRow.SetElement(SelectorProductAmount, MockElement("7.50", nil), nil)
 
 	total := getItemTotal(mockRow)
 	if total != 7.5 {
@@ -865,13 +897,18 @@ func TestGetItemTotal_WithMockElement(t *testing.T) {
 }
 
 func TestGetDiscount_WithMockElement(t *testing.T) {
-	// Note: getDiscount uses element.Has() which can't return mock elements.
-	t.Skip("getDiscount uses Has() which can't return mock elements; use Element() instead")
+	mockRow := MockElement("", nil).(*mockElement)
+	mockRow.SetElement(SelectorProductPromotionAmount, MockElement("-1.50", nil), nil)
+
+	discount := getDiscount(mockRow)
+	if discount != -1.5 {
+		t.Errorf("expected discount -1.5, got %f", discount)
+	}
 }
 
 func TestGetDiscount_NoDiscount_WithMockElement(t *testing.T) {
 	mockRow := MockElement("", nil).(*mockElement)
-	mockRow.SetHas(SelectorProductPromotionAmount, false, nil, nil)
+	// No SetElement call → Element() returns (nil, error) → discount is 0.0
 
 	discount := getDiscount(mockRow)
 	if discount != 0.0 {
