@@ -204,7 +204,7 @@ func getMercadonaTickets(ctx context.Context, manager gm.Manager, existingEntrie
 }
 
 func getDiaTickets(ctx context.Context, existingEntries sh.Entries, excluded internal.Excluded) []internal.Ticket {
-	page, cleanup, err := dia.LoginToDia(ctx, CredsFilePath, CookiesPath)
+	pageRaw, cleanup, err := dia.LoginToDia(ctx, CredsFilePath, CookiesPath)
 	if err != nil {
 		slog.Warn("Unable to fetch tickets from DIA", "ERROR", err)
 		if cleanup != nil {
@@ -212,9 +212,10 @@ func getDiaTickets(ctx context.Context, existingEntries sh.Entries, excluded int
 		}
 		return []internal.Ticket{}
 	}
+	page := dia.WrapRodPage(pageRaw)
 	newDiaTickets := dia.GetTicketList(ctx, page, existingEntries, excluded.DiaIDs)
 	cleanup()
-	page.Close()
+	pageRaw.Close()
 	return newDiaTickets
 }
 

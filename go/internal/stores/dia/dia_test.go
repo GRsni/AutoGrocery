@@ -808,3 +808,158 @@ func TestHandle2FA_ErrorLogging_UsesCorrectVariable(t *testing.T) {
 	// handler at carrefour.go:147 should log err2FAElement (the specific element
 	// lookup error), not a generic err variable. This is verified by integration tests.
 }
+
+// --- Mock-based tests for DIA scraping functions ---
+
+func TestGetDateAndTotal_WithMockElement(t *testing.T) {
+	mockEl := MockElement("Header\n15/02/2023\n50.00", nil)
+	date, total, err := getDateAndTotal(mockEl)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if date.Year() != 2023 || date.Month() != 2 || date.Day() != 15 {
+		t.Errorf("expected date 15/02/2023, got %v", date)
+	}
+	if total != 50.0 {
+		t.Errorf("expected total 50.0, got %f", total)
+	}
+}
+
+func TestGetDateAndTotal_WithMockElement_Error(t *testing.T) {
+	mockEl := MockElement("", nil)
+	_, _, err := getDateAndTotal(mockEl)
+	if err == nil {
+		t.Fatal("expected error for empty input, got nil")
+	}
+}
+
+func TestGetItemName_WithMockElement(t *testing.T) {
+	mockRow := MockElement("", nil).(*mockElement)
+	mockRow.SetHas(SelectorProductName, true, MockElement("Apple Juice", nil), nil)
+
+	name := getItemName(mockRow)
+	if name != "Apple Juice" {
+		t.Errorf("expected 'Apple Juice', got '%s'", name)
+	}
+}
+
+func TestGetItemQty_WithMockElement(t *testing.T) {
+	mockRow := MockElement("", nil).(*mockElement)
+	mockRow.SetHas(SelectorProductQuantity, true, MockElement("2.500", nil), nil)
+
+	qty, cancelled := getItemQty(mockRow)
+	if qty != 2.5 {
+		t.Errorf("expected qty 2.5, got %f", qty)
+	}
+	if cancelled {
+		t.Error("expected not cancelled")
+	}
+}
+
+func TestGetItemQty_Cancelled_WithMockElement(t *testing.T) {
+	mockRow := MockElement("", nil).(*mockElement)
+	mockRow.SetHas(SelectorProductQuantity, true, MockElement("2.500", nil), nil)
+	mockRow.SetHas(SelectorProductCancelled, true, nil, nil)
+
+	qty, cancelled := getItemQty(mockRow)
+	if !cancelled {
+		t.Error("expected cancelled=true")
+	}
+	if qty >= 0 {
+		t.Errorf("expected negative qty for cancelled item, got %f", qty)
+	}
+}
+
+func TestGetItemTotal_WithMockElement(t *testing.T) {
+	mockRow := MockElement("", nil).(*mockElement)
+	mockRow.SetHas(SelectorProductAmount, true, MockElement("7.50", nil), nil)
+
+	total := getItemTotal(mockRow)
+	if total != 7.5 {
+		t.Errorf("expected total 7.5, got %f", total)
+	}
+}
+
+func TestGetDiscount_WithMockElement(t *testing.T) {
+	mockRow := MockElement("", nil).(*mockElement)
+	mockRow.SetHas(SelectorProductPromotionAmount, true, MockElement("-1.00", nil), nil)
+
+	discount := getDiscount(mockRow)
+	if discount != -1.0 {
+		t.Errorf("expected discount -1.0, got %f", discount)
+	}
+}
+
+func TestGetDiscount_NoDiscount_WithMockElement(t *testing.T) {
+	mockRow := MockElement("", nil).(*mockElement)
+	mockRow.SetHas(SelectorProductPromotionAmount, false, nil, nil)
+
+	discount := getDiscount(mockRow)
+	if discount != 0.0 {
+		t.Errorf("expected discount 0.0, got %f", discount)
+	}
+}
+
+func TestGetItemList_WithMockPage(t *testing.T) {
+	// Note: We cannot mock page.Elements() because rod.Elements requires
+	// real *rod.Element pointers. Instead, we test the individual parsing
+	// functions that getItemList uses (getItemName, getItemQty, etc.)
+	// with mock elements. Full integration is covered by browser tests.
+	t.Skip("Skipping - Elements() requires real *rod.Element; test individual parsers instead")
+}
+
+func TestGetItemList_Empty_WithMockPage(t *testing.T) {
+	// Same limitation as above — skip in favor of unit tests for individual parsers
+	t.Skip("Skipping - Elements() requires real *rod.Element; test individual parsers instead")
+}
+
+func TestGetTicketId_WithMockElements(t *testing.T) {
+	mockTicketEl := MockElement("", nil).(*mockElement)
+	mockPage := MockPage()
+
+	// Set up the ticket button to simulate click
+	mockBtn := MockElement("", nil).(*mockElement)
+	mockTicketEl.SetHas(SelectorTicketActionButton, true, mockBtn, nil)
+
+	// Set up the modal with ticket ID
+	mockModal := MockElement("Factura simplificada Nº 12345", nil).(*mockElement)
+	mockPage.SetMustElement(SelectorTicketId, mockModal)
+
+	ticketId, err := getTicketId(mockTicketEl, mockPage)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ticketId != "12345" {
+		t.Errorf("expected ticket ID '12345', got '%s'", ticketId)
+	}
+
+	// Verify button was clicked
+	if mockBtn.ClickCount() != 1 {
+		t.Errorf("expected button to be clicked once, got %d", mockBtn.ClickCount())
+	}
+}
+
+func TestGetTicketList_WithMockPage(t *testing.T) {
+	// Note: GetTicketList iterates over page.Elements() which requires real *rod.Element.
+	// The individual parsing functions (getDateAndTotal, getTicketId, getTicketDetails)
+	// are tested separately with mock elements below.
+	t.Skip("Skipping - Elements() requires real *rod.Element; test individual parsers instead")
+}
+
+func TestGetTicketList_NoTicketListLink(t *testing.T) {
+	mockPage := MockPage()
+	// Not setting Has for ticket list link means it returns (false, nil, nil)
+
+	tickets := GetTicketList(nil, mockPage, nil, nil)
+	if len(tickets) != 0 {
+		t.Errorf("expected 0 tickets when link not found, got %d", len(tickets))
+	}
+}
+
+func TestGetTicketDetails_WithMockElements(t *testing.T) {
+	// Note: getTicketDetails calls getItemList which iterates over page.Elements().
+	// Since we can't mock Elements(), we test the button-clicking and modal-closing
+	// behavior separately, and trust unit tests for individual item parsers.
+	t.Skip("Skipping - Elements() requires real *rod.Element; test individual parsers instead")
+}
+

@@ -54,6 +54,33 @@ const (
 	Gmail2FALabelId           = "Label_9053428003199955812"
 )
 
+// CarrefourPage is a minimal interface for methods used by Carrefour scraping functions.
+// *rod.Page satisfies this interface automatically via Go's structural typing.
+type CarrefourPage interface {
+	Has(selector string) (bool, *rod.Element, error)
+	HasR(selector string, text string) (bool, *rod.Element, error)
+	Element(selector string) (*rod.Element, error)
+	ElementR(selector string, text string) (*rod.Element, error)
+	MustElement(selector string) *rod.Element
+	Elements(selector string) (rod.Elements, error)
+	MustElements(selector string) rod.Elements
+	MustWaitLoad() *rod.Page
+	MustWaitIdle() *rod.Page
+	MustWaitStable() *rod.Page
+	Timeout(d time.Duration) *rod.Page
+}
+
+// CarrefourElement is a minimal interface for methods used by Carrefour scraping functions.
+// *rod.Element satisfies this interface automatically via Go's structural typing.
+type CarrefourElement interface {
+	Has(selector string) (bool, *rod.Element, error)
+	Hover() error
+	MustClick() *rod.Element
+	MustText() (string, error)
+	Text() (string, error)
+	Element(selector string) (*rod.Element, error)
+}
+
 type Credentials struct {
 	Carrefour struct {
 		Username string `json:"username"`
@@ -278,7 +305,7 @@ func get2FACode(ctx context.Context, manager gm.Manager) (string, error) {
 	}
 }
 
-func GetTicketList(page *rod.Page, existingEntries sh.Entries, excludedIds []string) []internal.Ticket {
+func GetTicketList(page CarrefourPage, existingEntries sh.Entries, excludedIds []string) []internal.Ticket {
 
 	var totalRows, errGetRowsNumber = getNumberOfTickets(page)
 	if errGetRowsNumber != nil {
@@ -334,7 +361,7 @@ func GetTicketList(page *rod.Page, existingEntries sh.Entries, excludedIds []str
 	return tickets
 }
 
-func getNumberOfTickets(page *rod.Page) (int, error) {
+func getNumberOfTickets(page CarrefourPage) (int, error) {
 	pageRows, errTicketList := page.Elements(SelectorTicketElem)
 	if errTicketList != nil {
 		slog.Debug("Error finding ticket list items", "ERROR", errTicketList, "STORE", constants.CARREFOUR)
@@ -344,7 +371,7 @@ func getNumberOfTickets(page *rod.Page) (int, error) {
 	return len(pageRows), nil
 }
 
-func getTicketDetails(page *rod.Page, date time.Time, total float64) *internal.Ticket {
+func getTicketDetails(page CarrefourPage, date time.Time, total float64) *internal.Ticket {
 	hasShowMore, showMoreBtn, errShowAll := page.HasR(SelectorShowMoreLink, TextShowAllTicketItems)
 	if errShowAll != nil {
 		slog.Error("Error while finding show more button", "ERROR", errShowAll, "STORE", constants.CARREFOUR)
@@ -381,7 +408,7 @@ func getTicketDetails(page *rod.Page, date time.Time, total float64) *internal.T
 	return &internal.Ticket{Id: utils.GenerateFakeTicketId(date, total), Total: total, Items: items, Date: date, Store: constants.CARREFOUR}
 }
 
-func getTotalTicketDiscount(page *rod.Page) float64 {
+func getTotalTicketDiscount(page CarrefourPage) float64 {
 	var numRe = regexp.MustCompile(`^-?\d+(?:[.,]\d+)?`)
 	hasDiscount, discountRow, errHasDiscount := page.Has(SelectorTableFooter)
 	hasDiscount2, _, errHasDiscount2 := page.HasR(SelectorDiscountLabel, TextDiscountApplied)
@@ -399,17 +426,18 @@ func getTotalTicketDiscount(page *rod.Page) float64 {
 	return 0.0
 }
 
-func closeTicketPage(page *rod.Page) {
+func closeTicketPage(page CarrefourPage) {
 	ticketClose, err := page.ElementR(SelectorTicketCloseSpan, TextMisCompras)
 	if err != nil {
 		slog.Debug("Cannot find ticket button, skipping", "STORE", constants.CARREFOUR)
+		return
 	}
 	ticketClose.MustClick()
 	page.MustWaitLoad().MustWaitStable()
 	time.Sleep(5 * time.Second)
 }
 
-func getItemList(page *rod.Page, hasShowMore bool) internal.Items {
+func getItemList(page CarrefourPage, hasShowMore bool) internal.Items {
 	items := make([]internal.Item, 0, 1)
 	rowsSelector := SelectorTableRow
 	if hasShowMore {
