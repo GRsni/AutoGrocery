@@ -9,7 +9,7 @@ Type=oneshot
 ExecStart=/usr/bin/docker run \
     --rm \
     --name autogrocery \
-    -v /home/<user>/autogrocery/config:/app/config:ro \
+    -v /home/<user>/autogrocery/config:/app/config \
     autogrocery:latest
 TimeoutStartSec=1800
 
