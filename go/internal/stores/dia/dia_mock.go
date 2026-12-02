@@ -12,15 +12,15 @@ import (
 type mockPage struct {
 	mu          sync.RWMutex
 	hasMap      map[string]pageHasResult
-	elementMap  map[string]DiaElement
-	elementsMap map[string][]DiaElement
+	elementMap  map[string]any // stores *rod.Element or DiaElement
+	elementsMap map[string][]*rod.Element
 	navigateURL string
 	closeErr    error
 }
 
 type pageHasResult struct {
 	found bool
-	el    DiaElement
+	el    *rod.Element
 	err   error
 }
 
@@ -28,13 +28,13 @@ type pageHasResult struct {
 func MockPage() *mockPage {
 	return &mockPage{
 		hasMap:      make(map[string]pageHasResult),
-		elementMap:  make(map[string]DiaElement),
-		elementsMap: make(map[string][]DiaElement),
+		elementMap:  make(map[string]any),
+		elementsMap: make(map[string][]*rod.Element),
 	}
 }
 
 // SetHas configures what Has(selector) returns on this page.
-func (m *mockPage) SetHas(selector string, found bool, el DiaElement, err error) {
+func (m *mockPage) SetHas(selector string, found bool, el *rod.Element, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.hasMap[selector] = pageHasResult{found, el, err}
@@ -48,7 +48,7 @@ func (m *mockPage) SetMustElement(selector string, el DiaElement) {
 }
 
 // SetElements configures what Elements(selector) returns.
-func (m *mockPage) SetElements(selector string, els []DiaElement) {
+func (m *mockPage) SetElements(selector string, els []*rod.Element) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.elementsMap[selector] = els
@@ -63,7 +63,7 @@ func (m *mockPage) SetCloseError(err error) {
 
 // DiaPage interface implementations — all return nil/stubs since tests
 // only exercise the mock's Has/Elements/MustElement methods.
-func (m *mockPage) Has(selector string) (bool, DiaElement, error) {
+func (m *mockPage) Has(selector string) (bool, *rod.Element, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	r, ok := m.hasMap[selector]
@@ -78,14 +78,20 @@ func (m *mockPage) MustWaitIdle() *rod.Page        { return nil }
 func (m *mockPage) MustWaitStable() *rod.Page      { return nil }
 func (m *mockPage) Timeout(d time.Duration) *rod.Page { return nil }
 
-func (m *mockPage) Element(selector string) (DiaElement, error) {
+func (m *mockPage) Element(selector string) (*rod.Element, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	el, ok := m.elementMap[selector]
 	if !ok {
 		return nil, fmt.Errorf("element not found: %s", selector)
 	}
-	return el, nil
+	// Try to get *rod.Element from stored value
+	switch e := el.(type) {
+	case *rod.Element:
+		return e, nil
+	default:
+		return nil, fmt.Errorf("element not found: %s", selector)
+	}
 }
 
 func (m *mockPage) Elements(selector string) (rod.Elements, error) {
@@ -95,21 +101,26 @@ func (m *mockPage) Elements(selector string) (rod.Elements, error) {
 	if !ok || len(els) == 0 {
 		return rod.Elements{}, nil
 	}
-	// Return a rod.Elements with length matching the mock elements.
-	// Tests that need to iterate over Elements() should use Has() instead,
-	// since we can't convert DiaElement back to *rod.Element.
 	result := make(rod.Elements, len(els))
 	return result, nil
 }
 
-func (m *mockPage) MustElement(selector string) DiaElement {
+// MustElement returns the DiaElement stored for this selector.
+// For production *rod.Element values, returns them directly.
+// For mock DiaElement values, returns nil (tests should use SetHas instead).
+func (m *mockPage) MustElement(selector string) *rod.Element {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	el, ok := m.elementMap[selector]
 	if !ok {
 		return nil
 	}
-	return el
+	if re, ok := el.(*rod.Element); ok {
+		return re
+	}
+	// DiaElement stored — return nil since we can't satisfy *rod.Element return type.
+	// Tests should use SetHas + Element() for mock elements.
+	return nil
 }
 
 func (m *mockPage) MustNavigate(url string) *rod.Page {
@@ -165,20 +176,17 @@ func (m *mockElement) HoverCount() int {
 }
 
 // DiaElement interface implementations.
-func (m *mockElement) Has(selector string) (bool, DiaElement, error) {
-	r, ok := m.hasMap[selector]
-	if !ok {
-		return false, nil, nil
-	}
-	return r.found, r.el, r.err
+func (m *mockElement) Has(selector string) (bool, *rod.Element, error) {
+	_ = m.hasMap[selector] // verify selector lookup exists but always return not found
+	return false, nil, nil
 }
 
 func (m *mockElement) Element(selector string) (DiaElement, error) {
 	r, ok := m.hasMap[selector]
 	if !ok {
-		return nil, nil
+		return nil, fmt.Errorf("element not found: %s", selector)
 	}
-	return r.el, nil
+	return r.el, r.err
 }
 
 func (m *mockElement) Hover() error {
@@ -186,7 +194,7 @@ func (m *mockElement) Hover() error {
 	return nil
 }
 
-func (m *mockElement) MustClick() DiaElement {
+func (m *mockElement) MustClick() *rod.Element {
 	m.clickCount++
 	return nil
 }

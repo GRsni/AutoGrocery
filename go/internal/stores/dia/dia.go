@@ -4,6 +4,7 @@ import (
 	"autoGrocery/internal"
 	"autoGrocery/internal/google/sh"
 	"autoGrocery/pkg/constants"
+	"autoGrocery/pkg/scraper"
 	"autoGrocery/utils"
 	"bufio"
 	"context"
@@ -47,76 +48,32 @@ const (
 	SelectorCloseModal             = "[data-test-id='ticket-detail-modal-cross']"
 )
 
-// DiaPage is a minimal interface for methods used by DIA scraping functions.
+// DiaPage extends scraper.ScraperPage with DIA-specific methods.
 // *rod.Page satisfies this interface automatically via Go's structural typing.
 type DiaPage interface {
-	Has(selector string) (bool, DiaElement, error)
-	MustWaitLoad() *rod.Page
-	MustWaitIdle() *rod.Page
-	MustWaitStable() *rod.Page
-	Timeout(d time.Duration) *rod.Page
-	Element(selector string) (DiaElement, error)
-	Elements(selector string) (rod.Elements, error)
-	MustElement(selector string) DiaElement
+	scraper.ScraperPage
 	MustNavigate(url string) *rod.Page
 	Close() error
 }
 
-// DiaElement is a minimal interface for methods used by DIA item-parsing functions.
-// *rod.Element satisfies this interface automatically via Go's structural typing.
+// WrapRodPage creates a DiaPage from a raw *rod.Page.
+func WrapRodPage(p *rod.Page) DiaPage { return p }
+
+// DiaElement is the element interface for DIA parsing functions.
+// Element() returns DiaElement (covariant return), enabling mock elements
+// to round-trip through Element() calls in tests.
 type DiaElement interface {
-	Has(selector string) (bool, DiaElement, error)
-	Element(selector string) (DiaElement, error)
+	Has(selector string) (bool, *rod.Element, error) // from scraper.ScraperElement — used by page-level code only
+	Element(selector string) (DiaElement, error)      // covariant return for mockability
 	Hover() error
-	MustClick() DiaElement
+	MustClick() *rod.Element
 	Text() (string, error)
 }
 
-// RodPage wraps *rod.Page to satisfy DiaPage with DiaElement returns.
-type RodPage struct{ Page *rod.Page }
-
-// WrapRodPage creates a DiaPage from a raw *rod.Page.
-func WrapRodPage(p *rod.Page) DiaPage { return &RodPage{Page: p} }
-
-func (r *RodPage) Has(selector string) (bool, DiaElement, error) {
-	found, el, err := r.Page.Has(selector)
-	if !found || err != nil {
-		return found, nil, err
-	}
-	return true, &RodElement{Elem: el}, nil
-}
-
-func (r *RodPage) Element(selector string) (DiaElement, error) {
-	el, err := r.Page.Element(selector)
-	if err != nil || el == nil {
-		return nil, err
-	}
-	return &RodElement{Elem: el}, nil
-}
-
-func (r *RodPage) MustElement(selector string) DiaElement {
-	return &RodElement{Elem: r.Page.MustElement(selector)}
-}
-
-func (r *RodPage) Elements(selector string) (rod.Elements, error) { return r.Page.Elements(selector) }
-func (r *RodPage) MustWaitLoad() *rod.Page        { return r.Page.MustWaitLoad() }
-func (r *RodPage) MustWaitIdle() *rod.Page        { return r.Page.MustWaitIdle() }
-func (r *RodPage) MustWaitStable() *rod.Page      { return r.Page.MustWaitStable() }
-func (r *RodPage) Timeout(d time.Duration) *rod.Page { return r.Page.Timeout(d) }
-func (r *RodPage) MustNavigate(url string) *rod.Page  { return r.Page.MustNavigate(url) }
-func (r *RodPage) Close() error                       { return r.Page.Close() }
-
-// RodElement wraps *rod.Element to satisfy DiaElement with correct return types.
+// RodElement wraps *rod.Element to satisfy DiaElement.
 type RodElement struct{ Elem *rod.Element }
 
-func (r *RodElement) Has(selector string) (bool, DiaElement, error) {
-	found, el, err := r.Elem.Has(selector)
-	if !found || err != nil {
-		return found, nil, err
-	}
-	return true, &RodElement{Elem: el}, nil
-}
-
+func (r *RodElement) Has(selector string) (bool, *rod.Element, error) { return r.Elem.Has(selector) }
 func (r *RodElement) Element(selector string) (DiaElement, error) {
 	el, err := r.Elem.Element(selector)
 	if err != nil || el == nil {
@@ -124,10 +81,9 @@ func (r *RodElement) Element(selector string) (DiaElement, error) {
 	}
 	return &RodElement{Elem: el}, nil
 }
-
-func (r *RodElement) Hover() error     { return r.Elem.Hover() }
-func (r *RodElement) MustClick() DiaElement { r.Elem.MustClick(); return nil }
-func (r *RodElement) Text() (string, error) { return r.Elem.Text() }
+func (r *RodElement) Hover() error                                    { return r.Elem.Hover() }
+func (r *RodElement) MustClick() *rod.Element                         { return r.Elem.MustClick() }
+func (r *RodElement) Text() (string, error)                           { return r.Elem.Text() }
 
 type Credentials struct {
 	Dia struct {
@@ -462,12 +418,11 @@ func GetTicketList(ctx context.Context, page DiaPage, existingEntries sh.Entries
 }
 
 func getTicketId(ticketElement DiaElement, page DiaPage) (string, error) {
-	ticketBtnFound, ticketBtn, err := ticketElement.Has(SelectorTicketActionButton)
+	ticketBtn, err := ticketElement.Element(SelectorTicketActionButton)
 	if err != nil {
-		slog.Debug(", skipping", "ERROR", err, "STORE", constants.DIA)
-		return "", fmt.Errorf("cannot find ticket button when fetching id: %v", err)
+		slog.Debug("Cannot find ticket button when fetching id", "ERROR", err, "STORE", constants.DIA)
 	}
-	if ticketBtnFound {
+	if ticketBtn != nil {
 		ticketBtn.Hover()
 		utils.HumanDelay()
 		ticketBtn.MustClick()
@@ -492,12 +447,12 @@ func getTicketId(ticketElement DiaElement, page DiaPage) (string, error) {
 }
 
 func getTicketDetails(ticketElement DiaElement, page DiaPage, date time.Time, ticketTotal float64, ticketId string) *internal.Ticket {
-	ticketBtnFound, ticketBtn, err := ticketElement.Has(SelectorTicketActionButton)
+	ticketBtn, err := ticketElement.Element(SelectorTicketActionButton)
 	if err != nil {
 		slog.Debug("Cannot find ticket button, skipping", "ERROR", err, "STORE", constants.DIA)
 		return nil
 	}
-	if ticketBtnFound {
+	if ticketBtn != nil {
 		ticketBtn.Hover()
 		utils.HumanDelay()
 		ticketBtn.MustClick()
@@ -595,35 +550,24 @@ func getItemName(element DiaElement) string {
 
 func getItemQty(element DiaElement) (float64, bool) {
 	qtyStr := ""
-	itemQtyFound, itemQty, err := element.Has(SelectorProductQuantity)
-	if err != nil {
-		slog.Debug("Error while trying to find item quantity element", "ERROR", err, "STORE", constants.DIA)
-		return 0.0, false
-	}
-	if itemQtyFound {
+	itemQty, err := element.Element(SelectorProductQuantity)
+	if err == nil && itemQty != nil {
 		qtyStr, err = itemQty.Text()
 		if err != nil {
-			slog.Debug("Error while trying to find item quantity element", "ERROR", err, "STORE", constants.DIA)
+			slog.Debug("Error while trying to read item quantity", "ERROR", err, "STORE", constants.DIA)
 			return 0.0, false
 		}
 	} else {
 		slog.Debug("Item quantity element not found, searching for weight")
-		weightFound, weightElement, err := element.Has(SelectorProductWeight)
-		if err != nil {
-			slog.Debug("Error while trying to find item weight element", "ERROR", err, "STORE", constants.DIA)
-			return 0.0, false
-		}
-		if weightFound {
+		weightElement, err := element.Element(SelectorProductWeight)
+		if err == nil && weightElement != nil {
 			qtyStr, _ = weightElement.Text()
 		}
 	}
 	parsedQty := utils.ParseQtyWithPrecision(qtyStr, 3)
 
-	hasCancelled, _, err := element.Has(SelectorProductCancelled)
-	if err != nil {
-		slog.Debug("Error while trying to read cancelled flag", "ERROR", err, "STORE", constants.DIA)
-		return 0, false
-	}
+	cancelledEl, err := element.Element(SelectorProductCancelled)
+	hasCancelled := err == nil && cancelledEl != nil
 
 	if hasCancelled {
 		parsedQty *= -1
@@ -660,12 +604,8 @@ func getItemTotal(element DiaElement) float64 {
 }
 
 func getDiscount(element DiaElement) float64 {
-	hasDiscount, itemDiscount, err := element.Has(SelectorProductPromotionAmount)
-	if err != nil {
-		slog.Error("Error while trying to find item discount element", "ERROR", err, "STORE", constants.DIA)
-		return 0.0
-	}
-	if !hasDiscount {
+	itemDiscount, err := element.Element(SelectorProductPromotionAmount)
+	if err != nil || itemDiscount == nil {
 		return 0.0
 	}
 	slog.Debug("Item discount found", "STORE", constants.DIA)
@@ -691,17 +631,12 @@ func closeTicketModal(page DiaPage) {
 	}
 
 	// Timeout turns the infinite WaitInteractable loop into an error
-	// Use type assertion to access rod-specific methods (Timeout/Eval)
-	if re, ok := el.(*RodElement); ok {
-		if err := re.Elem.Timeout(2 * time.Second).Click(proto.InputMouseButtonLeft, 1); err != nil {
-			slog.Debug("native click failed, using JS click", "STORE", constants.DIA)
-			if _, err := re.Elem.Eval(`() => this.click()`); err != nil {
-				slog.Warn("JS click failed", "ERROR", err, "STORE", constants.DIA)
-			}
+	// el is *rod.Element — access rod-specific methods directly
+	if err := el.Timeout(2 * time.Second).Click(proto.InputMouseButtonLeft, 1); err != nil {
+		slog.Debug("native click failed, using JS click", "STORE", constants.DIA)
+		if _, err := el.Eval(`() => this.click()`); err != nil {
+			slog.Warn("JS click failed", "ERROR", err, "STORE", constants.DIA)
 		}
-	} else {
-		// For mocks or other implementations, just try a simple click
-		el.MustClick()
 	}
 }
 

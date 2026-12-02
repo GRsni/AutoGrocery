@@ -5,6 +5,7 @@ import (
 	"autoGrocery/internal/google/gm"
 	"autoGrocery/internal/google/sh"
 	"autoGrocery/pkg/constants"
+	"autoGrocery/pkg/scraper"
 	"autoGrocery/utils"
 	"encoding/json"
 	"fmt"
@@ -54,31 +55,20 @@ const (
 	Gmail2FALabelId           = "Label_9053428003199955812"
 )
 
-// CarrefourPage is a minimal interface for methods used by Carrefour scraping functions.
+// CarrefourPage extends scraper.ScraperPage with Carrefour-specific methods.
 // *rod.Page satisfies this interface automatically via Go's structural typing.
 type CarrefourPage interface {
-	Has(selector string) (bool, *rod.Element, error)
+	scraper.ScraperPage
 	HasR(selector string, text string) (bool, *rod.Element, error)
-	Element(selector string) (*rod.Element, error)
 	ElementR(selector string, text string) (*rod.Element, error)
-	MustElement(selector string) *rod.Element
-	Elements(selector string) (rod.Elements, error)
 	MustElements(selector string) rod.Elements
-	MustWaitLoad() *rod.Page
-	MustWaitIdle() *rod.Page
-	MustWaitStable() *rod.Page
-	Timeout(d time.Duration) *rod.Page
 }
 
-// CarrefourElement is a minimal interface for methods used by Carrefour scraping functions.
+// CarrefourElement extends scraper.ScraperElement with Carrefour-specific methods.
 // *rod.Element satisfies this interface automatically via Go's structural typing.
 type CarrefourElement interface {
-	Has(selector string) (bool, *rod.Element, error)
-	Hover() error
-	MustClick() *rod.Element
+	scraper.ScraperElement
 	MustText() (string, error)
-	Text() (string, error)
-	Element(selector string) (*rod.Element, error)
 }
 
 type Credentials struct {

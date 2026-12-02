@@ -5,6 +5,8 @@ import (
 	"sync"
 	"time"
 
+	"autoGrocery/pkg/scraper"
+
 	"github.com/go-rod/rod"
 )
 
@@ -19,7 +21,7 @@ type mockPage struct {
 
 type pageHasResult struct {
 	found bool
-	el    *rod.Element
+	el    any // *rod.Element or mock element — asserted on read
 	err   error
 }
 
@@ -33,17 +35,21 @@ func MockPage() *mockPage {
 }
 
 // SetHas configures what Has(selector) returns on this page.
-func (m *mockPage) SetHas(selector string, found bool, el *rod.Element, err error) {
+func (m *mockPage) SetHas(selector string, found bool, el scraper.ScraperChild, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.hasMap[selector] = pageHasResult{found, el, err}
 }
 
 // SetMustElement configures what MustElement(selector) returns.
-func (m *mockPage) SetMustElement(selector string, el *rod.Element) {
+func (m *mockPage) SetMustElement(selector string, el scraper.ScraperChild) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.elementMap[selector] = el
+	if re, ok := el.(*rod.Element); ok {
+		m.elementMap[selector] = re
+	} else {
+		m.elementMap[selector] = nil
+	}
 }
 
 // SetElements configures what Elements(selector) returns.
@@ -62,7 +68,11 @@ func (m *mockPage) Has(selector string) (bool, *rod.Element, error) {
 	if !ok {
 		return false, nil, nil
 	}
-	return r.found, r.el, r.err
+	var el *rod.Element
+	if re, ok := r.el.(*rod.Element); ok {
+		el = re
+	}
+	return r.found, el, r.err
 }
 
 func (m *mockPage) HasR(selector, text string) (bool, *rod.Element, error) {
@@ -72,7 +82,11 @@ func (m *mockPage) HasR(selector, text string) (bool, *rod.Element, error) {
 	if !ok {
 		return false, nil, nil
 	}
-	return r.found, r.el, r.err
+	var el *rod.Element
+	if re, ok := r.el.(*rod.Element); ok {
+		el = re
+	}
+	return r.found, el, r.err
 }
 
 func (m *mockPage) Element(selector string) (*rod.Element, error) {
@@ -139,7 +153,7 @@ type mockElement struct {
 
 type elementHasResult struct {
 	found bool
-	el    *rod.Element
+	el    any // *rod.Element or mock element — asserted on read
 	err   error
 }
 
@@ -153,7 +167,7 @@ func MockElement(text string, textErr error) CarrefourElement {
 }
 
 // SetHas configures what Has(selector) returns on this element.
-func (m *mockElement) SetHas(selector string, found bool, el *rod.Element, err error) {
+func (m *mockElement) SetHas(selector string, found bool, el scraper.ScraperChild, err error) {
 	m.hasMap[selector] = elementHasResult{found, el, err}
 }
 
@@ -173,7 +187,11 @@ func (m *mockElement) Has(selector string) (bool, *rod.Element, error) {
 	if !ok {
 		return false, nil, nil
 	}
-	return r.found, r.el, r.err
+	var el *rod.Element
+	if re, ok := r.el.(*rod.Element); ok {
+		el = re
+	}
+	return r.found, el, r.err
 }
 
 func (m *mockElement) Hover() error {
@@ -199,5 +217,9 @@ func (m *mockElement) Element(selector string) (*rod.Element, error) {
 	if !ok {
 		return nil, nil
 	}
-	return r.el, nil
+	var el *rod.Element
+	if re, ok := r.el.(*rod.Element); ok {
+		el = re
+	}
+	return el, nil
 }
