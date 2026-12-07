@@ -115,6 +115,12 @@ func condenseText(raw OCRResponse) *OCRResponse {
 
 		for nextRow := i + 1; nextRow < len(raw.Lines); nextRow++ {
 			nextLine := raw.Lines[nextRow]
+			// Bounding boxes must be well-formed to compare Y coordinates;
+			// malformed boxes stop condensing rather than panicking.
+			if len(newBB) < 2 || len(newBB[1]) < 2 ||
+				len(nextLine.BoundingBox) == 0 || len(nextLine.BoundingBox[0]) < 2 {
+				break
+			}
 			nextUpperLeft := nextLine.BoundingBox[0]
 			// compare Y coord for top left corner of both bounding boxes
 			if math.Abs(float64(nextUpperLeft[1]-newBB[1][1])) < constants.OCRSameLineVerticalThresholdPixels {

@@ -22,7 +22,11 @@ COOKIES_FILE = (
 )
 LOGIN_URL = "https://www.dia.es/login"
 PROJECT_ROOT = Path(__file__).parent.parent
-MAX_COOKIES_AGE = 55
+# Reload only if a cookie expires within this many minutes. Dia's session
+# cookies live ~60 min, so the buffer must stay well below that or every
+# retry triggers a fresh login (55 min left almost no fresh window).
+# 15 min still covers a full Go run without dying mid-scrape.
+MAX_COOKIES_AGE = 15
 HEADLESS = True
 
 
@@ -30,11 +34,16 @@ def load_credentials() -> dict[str]:
     """Load Dia password from secrets.json."""
     with open(SECRETS_FILE, "r") as f:
         secrets = json.load(f)
-    credentials = secrets.get("dia", {})
-    if not credentials["username"] or credentials["username"] == "null":
+    credentials = secrets.get("dia")
+    if not isinstance(credentials, dict):
+        print("Error: 'dia' section not found in secrets.json", file=sys.stderr)
+        sys.exit(1)
+    username = credentials.get("username")
+    if not username or username == "null":
         print("Error: Dia username not found in secrets.json", file=sys.stderr)
         sys.exit(1)
-    if not credentials["password"] or credentials["password"] == "null":
+    password = credentials.get("password")
+    if not password or password == "null":
         print("Error: Dia password not found in secrets.json", file=sys.stderr)
         sys.exit(1)
     return credentials
@@ -68,7 +77,7 @@ def parse_existing_cookies(filepath: Path) -> list[dict]:
 
 
 def cookies_are_fresh(filepath: Path, max_age_minutes: int = MAX_COOKIES_AGE) -> bool:
-    """Check if existing cookies are still fresh (not older than max_age_minutes)."""
+    """Check if existing cookies are still fresh (not expiring within max_age_minutes)."""
     existing = parse_existing_cookies(filepath)
     if not existing:
         return False
@@ -83,15 +92,16 @@ def cookies_are_fresh(filepath: Path, max_age_minutes: int = MAX_COOKIES_AGE) ->
         if expiry == 0 or expiry == -1:
             continue
 
-        age_seconds = now - expiry
-        age_minutes = age_seconds / 60
-
         # Cookie is expired
         if expiry < now:
             return False
 
-        # Cookie is older than max_age_minutes
-        if age_minutes >= max_age_minutes:
+        # Cookie expires within the freshness window — it may die mid-run,
+        # so treat it as not fresh and reload. (The old check computed
+        # now - expiry, which is negative for future expiries, so this
+        # branch never fired and only expired cookies triggered a reload.)
+        minutes_until_expiry = (expiry - now) / 60
+        if minutes_until_expiry < max_age_minutes:
             return False
 
     return True
@@ -100,7 +110,7 @@ def cookies_are_fresh(filepath: Path, max_age_minutes: int = MAX_COOKIES_AGE) ->
 def export_netscape_cookies(cookies: list[dict], filepath: Path) -> None:
     """Export Playwright cookies to Netscape HTTP Cookie File format."""
     with open(filepath, "w") as f:
-        f.write(f"# Netscape HTTP Cookie File at date ${datetime.today().strftime('%Y-%m-%d-%H-%M-%s')}\n")
+        f.write(f"# Netscape HTTP Cookie File at date {datetime.today().strftime('%Y-%m-%d-%H-%M-%s')}\n")
         f.write("# https://curl.haxx.se/rfc/cookie_spec.html\n")
         f.write("# This is a generated file! Do not edit.\n\n")
 
@@ -126,15 +136,20 @@ def export_netscape_cookies(cookies: list[dict], filepath: Path) -> None:
                 f"{domain}\t{secure}\t{path}\t{http_only}\t{expiry}\t{name}\t{value}\n"
             )
 
+    # Cookie file contains live session credentials: owner-only access.
+    filepath.chmod(0o600)
+
     print(f"Cookies saved to: {filepath}")
 
 
-def run_go_service(project_root: Path) -> None:
-    """Build and run the Go autoGrocery service."""
+def run_go_service(project_root: Path) -> int:
+    """Build and run the Go autoGrocery service. Returns its exit code."""
     import subprocess
 
     print("\nRunning Go service...")
-    # Try the compiled binary first (Docker), fall back to go run (local dev)
+    # Try the compiled binary first (Docker/Pi), fall back to building it
+    # locally. All branches run from the project root so relative config/
+    # paths resolve.
     binary_path = project_root / "bin" / "autogrocery"
     if binary_path.exists():
         cmd = [str(binary_path)]
@@ -147,9 +162,23 @@ def run_go_service(project_root: Path) -> None:
             print()
             cmd = ["autogrocery"]
         else:
-            # Fall back to go run for local development
-            main_go = project_root / "go" /"cmd" / "autogrocery" / "main.go"
-            cmd = ["go", "run", str(main_go)]
+            # Local dev fallback: compile the module (which lives in
+            # project_root/go, so build from there) into bin/autogrocery,
+            # then run it from the project root so its relative config/
+            # paths resolve. Matches how Docker/Pi run the binary.
+            go_dir = project_root / "go"
+            binary_path.parent.mkdir(parents=True, exist_ok=True)
+            print("Building Go service (no binary found)...")
+            build = subprocess.run(
+                ["go", "build", "-o", str(binary_path), "./cmd/autogrocery"],
+                cwd=str(go_dir),
+            )
+            if build.returncode != 0:
+                print(
+                    f"Go build failed with code {build.returncode}", file=sys.stderr
+                )
+                return build.returncode
+            cmd = [str(binary_path)]
 
     result = subprocess.run(
         cmd,
@@ -158,8 +187,9 @@ def run_go_service(project_root: Path) -> None:
     )
     if result.returncode != 0:
         print(f"Go service exited with code {result.returncode}", file=sys.stderr)
-    else:
-        print("Go service completed successfully.")
+        return result.returncode
+    print("Go service completed successfully.")
+    return 0
 
 
 def reload_cookies(credentials: dict[str]) -> bool:
@@ -384,7 +414,9 @@ def main():
         return
 
     print("Running go service")
-    run_go_service(PROJECT_ROOT)
+    go_exit_code = run_go_service(PROJECT_ROOT)
+    if go_exit_code != 0:
+        sys.exit(go_exit_code)
    
 
 

@@ -80,6 +80,9 @@ cd "$PROJECT_ROOT"
 echo "=== Building Docker image for ARM64 ==="
 docker buildx build \
     --platform linux/arm64 \
+    --build-arg "VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo dev)" \
+    --build-arg "COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)" \
+    --build-arg "BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --tag "$TAG" \
     --load \
     -f docker/Dockerfile \

@@ -8,15 +8,27 @@ import (
 	"os"
 )
 
-// Version and BuildDate are set via ldflags at build time.
+// Version, Commit and BuildDate are set via ldflags at build time.
 var (
 	Version   = "dev"
+	Commit    = "unknown"
 	BuildDate = "unknown"
 )
 
+// setupLogger configures the default slog handler. The level defaults to Info;
+// set LOG_LEVEL=debug for troubleshooting (debug output contains ticket details).
 func setupLogger() {
+	level := slog.LevelInfo
+	if envLevel, ok := os.LookupEnv("LOG_LEVEL"); ok {
+		var parsed slog.Level
+		if err := parsed.UnmarshalText([]byte(envLevel)); err != nil {
+			slog.Warn("Invalid LOG_LEVEL, defaulting to info", "LOG_LEVEL", envLevel)
+		} else {
+			level = parsed
+		}
+	}
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
-		Level: slog.LevelDebug,
+		Level: level,
 	}))
 	slog.SetDefault(logger)
 }
@@ -35,7 +47,7 @@ func main() {
 	flag.Parse()
 
 	if *showVersion {
-		slog.Info("Version: %s\nBuild Date: %s\n", Version, BuildDate)
+		slog.Info("version info", "VERSION", Version, "COMMIT", Commit, "BUILD_DATE", BuildDate)
 		os.Exit(0)
 	}
 
@@ -46,6 +58,7 @@ func main() {
 		TokenPath:      flow.TokenFilePath,
 		CookiesPath:    flow.CookiesPath,
 		KnownItems:     "config/known-items.json",
+		ExcludedPath:   flow.ExcludedFilePath,
 		SheetReadRange: flow.SheetReadRange,
 	}
 

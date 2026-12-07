@@ -4,7 +4,7 @@ import (
 	"autoGrocery/internal/token"
 	"context"
 	"encoding/base64"
-	"log"
+	"fmt"
 	"log/slog"
 
 	"golang.org/x/oauth2"
@@ -18,12 +18,12 @@ type Manager struct {
 	Service *gmail.Service
 }
 
-func GetGmailManager(ctx context.Context, config *oauth2.Config, tokFile string) Manager {
+func GetGmailManager(ctx context.Context, config *oauth2.Config, tokFile string) (Manager, error) {
 	service, err := GetGmailService(ctx, config, tokFile)
 	if err != nil {
-		log.Fatalf("Unable to retrieve Gmail client: %v", err)
+		return Manager{}, fmt.Errorf("unable to retrieve Gmail client: %w", err)
 	}
-	return Manager{Service: service}
+	return Manager{Service: service}, nil
 }
 
 func GetGmailService(ctx context.Context, config *oauth2.Config, tokFile string) (*gmail.Service, error) {
@@ -46,14 +46,23 @@ func GetMessagesFromLabel(ctx context.Context, manager Manager, labelId string) 
 		return messages
 	}
 	for _, l := range mr.Messages {
-		m, _ := manager.Service.Users.Messages.Get(User, l.Id).Context(ctx).Do()
+		m, err := manager.Service.Users.Messages.Get(User, l.Id).Context(ctx).Do()
+		if err != nil {
+			slog.Warn("Unable to fetch message, skipping", "ID", l.Id, "ERROR", err)
+			continue
+		}
+		if m == nil {
+			continue
+		}
 		messages = append(messages, m)
 	}
 	return messages
 }
 
 func GetMessageSubject(message gmail.Message) string {
-
+	if message.Payload == nil {
+		return ""
+	}
 	for _, header := range message.Payload.Headers {
 		if header.Name == "Subject" {
 			return header.Value

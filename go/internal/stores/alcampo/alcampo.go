@@ -35,12 +35,12 @@ func GetTicketList(ctx context.Context, manager gm.Manager, existingEntries sh.E
 
 		ticketId := utils.GenerateFakeTicketId(ticketDate, ticketTotal)
 		if slices.Contains(excludedIds, ticketId) {
-			slog.Info("Found excluded ticket, discarding", "ID", ticketId, "STORE", constants.MERCADONA)
+			slog.Info("Found excluded ticket, discarding", "ID", ticketId, "STORE", constants.ALCAMPO)
 			continue
 		}
 		storedEntryIndex := existingEntries.ContainsId(ticketId)
 		if storedEntryIndex != -1 {
-			slog.Info("Ticket is already stored in datastore, skipping", "ID", ticketId, "STORE", constants.MERCADONA)
+			slog.Info("Ticket is already stored in datastore, skipping", "ID", ticketId, "STORE", constants.ALCAMPO)
 			continue
 		}
 
@@ -53,7 +53,12 @@ func GetTicketList(ctx context.Context, manager gm.Manager, existingEntries sh.E
 			break
 		}
 
-		attachment := gm.GetAttachmentFromMessage(ctx, manager, message.Id, message.Payload.Parts[1].Body.AttachmentId)
+		attachmentPart, partErr := types.GetTicketAttachmentPart(message)
+		if partErr != nil {
+			slog.Warn("Skipping ticket: no PDF attachment found", "ERROR", partErr, "STORE", constants.ALCAMPO)
+			continue
+		}
+		attachment := gm.GetAttachmentFromMessage(ctx, manager, message.Id, attachmentPart.Body.AttachmentId)
 
 		readText, err := ocr.ReadText(attachment)
 		if err != nil {

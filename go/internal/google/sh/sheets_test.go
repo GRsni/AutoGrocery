@@ -213,6 +213,7 @@ func TestGetSheetTicketList(t *testing.T) {
 		wantLen    int
 		wantStores []string
 		wantTotals []float64
+		wantErr    bool
 	}{
 		{
 			name: "two valid tickets with separate TOTAL rows",
@@ -278,7 +279,7 @@ func TestGetSheetTicketList(t *testing.T) {
 			wantStores: []string{},
 		},
 		{
-			name: "ticket with missing TOTAL row (should still be created with 0 total)",
+			name: "ticket with missing TOTAL row fails the read",
 			rows: [][]any{
 				{"15/04/2024", "MERCADONA", "", "", "", ""},
 				{"item1", "2.99", "", "", "", ""},
@@ -287,6 +288,7 @@ func TestGetSheetTicketList(t *testing.T) {
 			wantLen:    0,
 			wantStores: []string{},
 			wantTotals: []float64{0},
+			wantErr:    true,
 		},
 		{
 			name: "multiple tickets with varying TOTAL positions",
@@ -344,8 +346,11 @@ func TestGetSheetTicketList(t *testing.T) {
 			})
 
 			got, err := GetSheetTicketList(m, "A1:F300")
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("wantErr=%v, got err=%v", tt.wantErr, err)
+			}
+			if tt.wantErr {
+				return
 			}
 			if len(got) != tt.wantLen {
 				t.Fatalf("got %d entries, want %d", len(got), tt.wantLen)
@@ -537,14 +542,14 @@ func TestGetEntryFromSheet(t *testing.T) {
 			wantErr:      true,
 		},
 		{
-			name:         "empty row",
+			name:         "blank row without header returns error",
 			rows:         [][]any{{"", "", "", "", "", ""}},
 			startingRow:  0,
 			wantStore:    "",
 			wantTotal:    0,
-			wantFirstRow: 2,
-			wantLastRow:  2,
-			wantErr:      false,
+			wantFirstRow: 0,
+			wantLastRow:  0,
+			wantErr:      true,
 		},
 		{
 			name:         "ticket with store containing newline",
@@ -608,9 +613,9 @@ func TestIsRowEmpty(t *testing.T) {
 			want: true,
 		},
 		{
-			name: "empty row with empty last cell",
+			name: "fully blank row ends the list",
 			row:  []any{"", "", "", "", "", ""},
-			want: false,
+			want: true,
 		},
 		{
 			name: "row with content in first column",
@@ -1121,16 +1126,26 @@ func TestGetEntryFromSheet_EdgeCases(t *testing.T) {
 		}
 	})
 
-	t.Run("empty date skips ticket parsing", func(t *testing.T) {
+	t.Run("row with store but empty date errors", func(t *testing.T) {
 		rows := [][]any{{"", "MERCADONA", "", "", "", ""}, {"item1", "2.99", "", "", "", ""}}
 		resp := &sheets.ValueRange{Values: rows}
-		got, _, err := getEntryFromSheet(resp, 0)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
+		_, _, err := getEntryFromSheet(resp, 0)
+		if err == nil {
+			t.Fatal("expected error for missing header cells, got nil")
 		}
-		// Empty date means the ticket parsing block is skipped; entry has zero values
-		if got.Store != "" {
-			t.Errorf("Store = %q, want empty (skipped)", got.Store)
+	})
+
+	t.Run("ragged row inside ticket block returns error", func(t *testing.T) {
+		// 5-cell row would have panicked on row[4] before the length guard.
+		rows := [][]any{
+			{"15/04/2024", "MERCADONA", "", "", "", ""},
+			{"item1", "2.99", "", "", ""},
+			{"", "", "", "", "TOTAL", "45.50 €"},
+		}
+		resp := &sheets.ValueRange{Values: rows}
+		_, _, err := getEntryFromSheet(resp, 0)
+		if err == nil {
+			t.Fatal("expected error for ragged row, got nil")
 		}
 	})
 
@@ -1428,6 +1443,38 @@ func TestEntryToValueRange_PlusPrefixVariants(t *testing.T) {
 				Store: "MERCADONA",
 				Id:    "",
 				Date:  time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
+				Items: Items{{Name: tt.input, Amount: 1, Price: 5.00}},
+			}
+			vr, err := entry.ToValueRange()
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if vr.Values[0][2] != tt.expected {
+				t.Errorf("row[0][2] = %q, want %q", vr.Values[0][2], tt.expected)
+			}
+		})
+	}
+}
+
+func TestEntryToValueRange_FormulaTriggerPrefixesEscaped(t *testing.T) {
+	// SEC-2 regression: names starting with =, +, -, @ must be prefixed with
+	// a single quote so Sheets stores them as text, not formulas.
+	d := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{"equals", "=SUM(A1:A9)", "'=SUM(A1:A9)"},
+		{"minus", "-Discount", "'-Discount"},
+		{"at sign", "@team", "'@team"},
+		{"plus", "+Sale", "'+Sale"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			entry := Entry{
+				Store: "MERCADONA", Id: "", Date: d,
 				Items: Items{{Name: tt.input, Amount: 1, Price: 5.00}},
 			}
 			vr, err := entry.ToValueRange()

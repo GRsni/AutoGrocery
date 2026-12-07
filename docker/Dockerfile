@@ -9,7 +9,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     && rm -rf /var/lib/apt/lists/*
 RUN go mod download
-RUN go build -ldflags "-X main.Version=$(git describe --tags --always --dirty 2>/dev/null || echo 'unknown')-$(date +%Y-%m-%dT%H:%M:%SZ)" -o /usr/local/bin/autogrocery ./cmd/autogrocery/
+
+# Version metadata: deploy.sh/CI passes these via --build-arg. The git-based
+# fallbacks never resolve inside the build context because .git is not copied.
+ARG VERSION=dev
+ARG COMMIT=unknown
+ARG BUILD_DATE=unknown
+RUN go build -ldflags "-X main.Version=${VERSION} -X main.Commit=${COMMIT} -X main.BuildDate=${BUILD_DATE}" -o /usr/local/bin/autogrocery ./cmd/autogrocery/
 
 # Final stage: Python + Playwright + Go binary (Debian-based for Raspberry Pi OS compatibility)
 FROM python:3.12-slim-bookworm
@@ -58,9 +64,9 @@ COPY --from=go-builder /usr/local/bin/autogrocery /usr/local/bin/autogrocery
 # Set working directory
 WORKDIR /app
 
-# Copy scripts and config
+# Copy scripts only. config/ (credentials, known-items.json, excluded.json) is
+# NEVER baked into the image — it is mounted at runtime by systemd/compose.
 COPY scripts/ /app/scripts/
-COPY config/ /app/config/
 
 # Environment variables
 ENV HEADLESS=1

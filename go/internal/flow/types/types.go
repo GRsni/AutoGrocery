@@ -99,6 +99,23 @@ func GetTicketInfo(m *gmail.Message) (time.Time, float64, error) {
 	return ticketDate, ticketTotal, nil
 }
 
+// GetTicketAttachmentPart returns the PDF attachment part of a receipt message.
+// Ticket emails use Parts[0] for the text alternative and Parts[1] for the PDF.
+// Returns an error instead of panicking when the message has no such part.
+func GetTicketAttachmentPart(m *gmail.Message) (*gmail.MessagePart, error) {
+	if m == nil || m.Payload == nil {
+		return nil, fmt.Errorf("nil message or payload")
+	}
+	if len(m.Payload.Parts) < 2 {
+		return nil, fmt.Errorf("message has %d parts, expected at least 2 (text + PDF attachment)", len(m.Payload.Parts))
+	}
+	part := m.Payload.Parts[1]
+	if part == nil || part.Body == nil || part.Body.AttachmentId == "" {
+		return nil, fmt.Errorf("Parts[1] has no attachment body")
+	}
+	return part, nil
+}
+
 func BestMatch(input string, knownItems StoreItems, threshold float64) (Match, bool) {
 	return BestMatchFromStrings(input, knownItems.ToNameList(), threshold)
 }

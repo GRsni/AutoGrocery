@@ -5,8 +5,9 @@ services:
       dockerfile: ./docker/Dockerfile
     image: autogrocery:latest
     volumes:
-      # Persist cookies and tokens across runs (.. from docker/ = project root)
-      - ../config/credentials:/app/config/credentials
+      # Runtime config: credentials/, known-items.json, excluded.json (.. from docker/ = project root).
+      # Config is never baked into the image — the Dockerfile must not COPY config/.
+      - ../config:/app/config
     environment:
       - HEADLESS=1
     # Run once and exit (cookie refresh + ticket export)

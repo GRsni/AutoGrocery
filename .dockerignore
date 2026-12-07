@@ -1,0 +1,21 @@
+# Never bake local state or secrets into the image — config/ is mounted at runtime
+config/
+.env
+.env.*
+
+# Build artifacts and caches
+*.tar
+autogrocery
+autogrocery-*linux-*
+coverage*
+*.log
+cache/
+data/
+.deploy-cache
+
+# VCS / IDE / docs — not needed in the image
+.git/
+.github/
+.idea/
+.vscode/
+*.md

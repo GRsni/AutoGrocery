@@ -29,7 +29,9 @@ func GetClient(config *oauth2.Config, tokFile string) (*http.Client, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed during initial web flow: %w", err)
 		}
-		saveToken(tokFile, newTok)
+		if err := saveToken(tokFile, newTok); err != nil {
+			return nil, fmt.Errorf("failed to save token: %w", err)
+		}
 		tok = newTok
 	}
 
@@ -55,11 +57,15 @@ func GetClient(config *oauth2.Config, tokFile string) (*http.Client, error) {
 				return nil, fmt.Errorf("failed during re-authentication web flow: %w", err)
 			}
 			tok = newTok
-			saveToken(tokFile, tok)
+			if err := saveToken(tokFile, tok); err != nil {
+				return nil, fmt.Errorf("failed to save token: %w", err)
+			}
 		} else {
 			// Refresh succeeded
 			tok = newTok
-			saveToken(tokFile, tok)
+			if err := saveToken(tokFile, tok); err != nil {
+				return nil, fmt.Errorf("failed to save token: %w", err)
+			}
 		}
 	}
 
@@ -77,7 +83,9 @@ func GetClientWithCtx(ctx context.Context, config *oauth2.Config, tokFile string
 		if err != nil {
 			return nil, fmt.Errorf("failed during initial web flow: %w", err)
 		}
-		saveToken(tokFile, newTok)
+		if err := saveToken(tokFile, newTok); err != nil {
+			return nil, fmt.Errorf("failed to save token: %w", err)
+		}
 		tok = newTok
 	}
 
@@ -103,11 +111,15 @@ func GetClientWithCtx(ctx context.Context, config *oauth2.Config, tokFile string
 				return nil, fmt.Errorf("failed during re-authentication web flow: %w", err)
 			}
 			tok = newTok
-			saveToken(tokFile, tok)
+			if err := saveToken(tokFile, tok); err != nil {
+				return nil, fmt.Errorf("failed to save token: %w", err)
+			}
 		} else {
 			// Refresh succeeded
 			tok = newTok
-			saveToken(tokFile, tok)
+			if err := saveToken(tokFile, tok); err != nil {
+				return nil, fmt.Errorf("failed to save token: %w", err)
+			}
 		}
 	}
 
@@ -184,27 +196,28 @@ func tokenFromFile(file string) (*oauth2.Token, error) {
 }
 
 // saveToken saves a token to a file path.
-func saveToken(path string, token *oauth2.Token) {
+func saveToken(path string, token *oauth2.Token) error {
 	slog.Info(fmt.Sprintf("Saving credential file to: %s\n", path))
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
-		log.Fatalf("Unable to cache oauth token: %v", err)
+		return fmt.Errorf("unable to cache oauth token: %w", err)
 	}
 	defer f.Close()
 
 	if err := json.NewEncoder(f).Encode(token); err != nil {
-		slog.Info("Failed to encode token", "ERROR", err)
+		return fmt.Errorf("failed to encode token: %w", err)
 	}
+	return nil
 }
 
-func GetOauthConfig(credsFile string, scopes ...string) *oauth2.Config {
+func GetOauthConfig(credsFile string, scopes ...string) (*oauth2.Config, error) {
 	b, err := os.ReadFile(credsFile)
 	if err != nil {
-		log.Fatalf("Unable to read client secret file: %v", err)
+		return nil, fmt.Errorf("unable to read client secret file: %w", err)
 	}
 	config, err := google.ConfigFromJSON(b, scopes...)
 	if err != nil {
-		log.Fatalf("Unable to parse client secret file to config: %v", err)
+		return nil, fmt.Errorf("unable to parse client secret file to config: %w", err)
 	}
-	return config
+	return config, nil
 }

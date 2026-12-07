@@ -28,11 +28,6 @@ type Ticket struct {
 	Date  time.Time
 }
 
-type ValidatedItems interface {
-	IsTotalValid() bool
-	IsTotalValidWithPrecision(precision int) bool
-}
-
 type CastableItem interface {
 	ToEntryItem() sh.Item
 }

@@ -2,6 +2,7 @@ package mercadona
 
 import (
 	"autoGrocery/internal"
+	"autoGrocery/internal/flow/types"
 	"autoGrocery/internal/google/gm"
 	"autoGrocery/internal/google/sh"
 	"autoGrocery/pkg/constants"
@@ -45,9 +46,12 @@ func GetTicketList(ctx context.Context, manager gm.Manager, existingEntries sh.E
 			continue
 		}
 
-		ticketDateComparison := existingEntries[len(existingEntries)-1].Date.Compare(ticketDate)
+		ticketDateComparison := 1 // default: assume existing entries are newer (stop processing)
+		if len(existingEntries) > 0 {
+			ticketDateComparison = existingEntries[len(existingEntries)-1].Date.Compare(ticketDate)
+		}
 		if ticketDateComparison > 0 {
-			slog.Debug("Last ticket is older than ticket found, exiting", "STORE", constants.CARREFOUR)
+			slog.Debug("Last ticket is older than ticket found, exiting", "STORE", constants.MERCADONA)
 			break
 		}
 
@@ -62,7 +66,12 @@ func GetTicketList(ctx context.Context, manager gm.Manager, existingEntries sh.E
 }
 
 func getTicketTotal(m *gmail.Message) float64 {
-	filename := strings.TrimSuffix(m.Payload.Parts[1].Filename, ".pdf")
+	attachmentPart, err := types.GetTicketAttachmentPart(m)
+	if err != nil {
+		slog.Warn("Invalid ticket message: no PDF attachment", "ERROR", err, "STORE", constants.MERCADONA)
+		return 0
+	}
+	filename := strings.TrimSuffix(attachmentPart.Filename, ".pdf")
 	filenameParts := strings.Split(filename, " ")
 	if len(filenameParts) < 3 {
 		slog.Warn("Invalid filename format for ticket total", "FILENAME", filename)
@@ -71,7 +80,11 @@ func getTicketTotal(m *gmail.Message) float64 {
 	return utils.StringToFloat(filenameParts[2], 2)
 }
 func getDateFromTicket(message *gmail.Message) (time.Time, error) {
-	filenameParts := strings.Split(message.Payload.Parts[1].Filename, " ")
+	attachmentPart, err := types.GetTicketAttachmentPart(message)
+	if err != nil {
+		return time.Time{}, err
+	}
+	filenameParts := strings.Split(attachmentPart.Filename, " ")
 	date, err := time.Parse("20060102", filenameParts[0])
 	if err != nil {
 		return time.Now(), fmt.Errorf("unable to parse date from filename: %v", err)
@@ -102,7 +115,12 @@ func getTicketId(message *gmail.Message) string {
 
 func getTicketItems(ctx context.Context, manager gm.Manager, m *gmail.Message) internal.Items {
 	items := make([]internal.Item, 0, 1)
-	fileBytes := gm.GetAttachmentFromMessage(ctx, manager, m.Id, m.Payload.Parts[1].Body.AttachmentId)
+	attachmentPart, err := types.GetTicketAttachmentPart(m)
+	if err != nil {
+		slog.Warn("Invalid ticket message: no PDF attachment", "ERROR", err, "STORE", constants.MERCADONA)
+		return items
+	}
+	fileBytes := gm.GetAttachmentFromMessage(ctx, manager, m.Id, attachmentPart.Body.AttachmentId)
 	r, err := pdf.NewReader(bytes.NewReader(fileBytes), int64(len(fileBytes)))
 	if err != nil {
 		slog.Error("Unable to parse data as PDF file", "ERROR", err, "STORE", constants.MERCADONA)
@@ -118,15 +136,15 @@ func getTicketItems(ctx context.Context, manager gm.Manager, m *gmail.Message) i
 		if err != nil {
 			continue
 		}
-		for rowIndex := TicketHeaderRows; rowIndex <= len(rows); rowIndex++ {
+		for rowIndex := TicketHeaderRows; rowIndex < len(rows); rowIndex++ {
 			row := rows[rowIndex]
+			if len(row.Content) < 2 {
+				slog.Warn("Error while reading item line", "STORE", constants.MERCADONA)
+				continue
+			}
 			if row.Content[1].S == "PARKING" {
 				slog.Debug("Parking item found, skipping", "STORE", constants.MERCADONA)
 				rowIndex++
-				continue
-			}
-			if len(row.Content) < 2 {
-				slog.Warn("Error while reading item line", "STORE", constants.MERCADONA)
 				continue
 			}
 			if row.Content[0].S == "TOTAL (€)" {
@@ -135,7 +153,10 @@ func getTicketItems(ctx context.Context, manager gm.Manager, m *gmail.Message) i
 			}
 
 			itemName := row.Content[1].S
-			qty, price, total, newIndex := readItemData(rows, rowIndex)
+			qty, price, total, newIndex, ok := readItemData(rows, rowIndex)
+			if !ok {
+				continue
+			}
 			rowIndex = newIndex
 			totalCorrect := isTotalCorrect(qty, price, total)
 			if !totalCorrect {
@@ -148,27 +169,47 @@ func getTicketItems(ctx context.Context, manager gm.Manager, m *gmail.Message) i
 	return items
 }
 
-func readItemData(rows pdf.Rows, rowIndex int) (float64, float64, float64, int) {
-	var price float64
-	var qty float64
-	var total float64
+// readItemData reads qty/price/total for an item row. Handles both the
+// single-row format and the two-row format (name row + data row).
+// Returns ok=false when the row is malformed; the caller must skip it.
+func readItemData(rows pdf.Rows, rowIndex int) (qty, price, total float64, newIndex int, ok bool) {
 	row := rows[rowIndex]
+	newIndex = rowIndex
+
 	if len(row.Content) == 2 {
-		rowIndex++
-		nextRow := rows[rowIndex]
+		// Two-row format: next row carries qty, price and total
+		if rowIndex+1 >= len(rows) {
+			slog.Warn("Item row at end of page has no data row", "STORE", constants.MERCADONA)
+			return 0, 0, 0, newIndex, false
+		}
+		newIndex = rowIndex + 1
+		nextRow := rows[newIndex]
+		if len(nextRow.Content) < 3 {
+			slog.Warn("Malformed item data row", "STORE", constants.MERCADONA)
+			return 0, 0, 0, newIndex, false
+		}
 		qty = utils.ParseQtyWithPrecision(nextRow.Content[0].S, 3)
 		price = utils.ParsePrice(nextRow.Content[1].S)
 		total = utils.StringToFloat(nextRow.Content[2].S, 2)
-	} else {
-		qty = utils.ParseQty(row.Content[0].S)
-		price = utils.ParsePrice(row.Content[2].S)
-		if qty > 1 {
-			total = utils.StringToFloat(row.Content[3].S, 3)
-		} else {
-			total = price
-		}
+		return qty, price, total, newIndex, true
 	}
-	return qty, price, total, rowIndex
+
+	if len(row.Content) < 3 {
+		slog.Warn("Unsupported item row shape", "LEN", len(row.Content), "STORE", constants.MERCADONA)
+		return 0, 0, 0, newIndex, false
+	}
+	qty = utils.ParseQty(row.Content[0].S)
+	price = utils.ParsePrice(row.Content[2].S)
+	if qty > 1 {
+		if len(row.Content) < 4 {
+			slog.Warn("Item row missing total cell", "STORE", constants.MERCADONA)
+			return 0, 0, 0, newIndex, false
+		}
+		total = utils.StringToFloat(row.Content[3].S, 3)
+	} else {
+		total = price
+	}
+	return qty, price, total, newIndex, true
 }
 
 func isTotalCorrect(qty float64, pricePer float64, totalFound float64) bool {

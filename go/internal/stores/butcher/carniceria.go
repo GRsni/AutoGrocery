@@ -29,18 +29,18 @@ func GetTicketList(ctx context.Context, manager gm.Manager, existingEntries sh.E
 
 		ticketDate, ticketTotal, err := types.GetTicketInfo(message)
 		if err != nil {
-			slog.Warn("Error while parsing date", "ERROR", err, "STORE", constants.ALCAMPO)
+			slog.Warn("Error while parsing date", "ERROR", err, "STORE", constants.CARNICERIA)
 			continue
 		}
 
 		ticketId := utils.GenerateFakeTicketId(ticketDate, ticketTotal)
 		if slices.Contains(excludedIds, ticketId) {
-			slog.Info("Found excluded ticket, discarding", "ID", ticketId, "STORE", constants.MERCADONA)
+			slog.Info("Found excluded ticket, discarding", "ID", ticketId, "STORE", constants.CARNICERIA)
 			continue
 		}
 		storedEntryIndex := existingEntries.ContainsId(ticketId)
 		if storedEntryIndex != -1 {
-			slog.Info("Ticket is already stored in datastore, skipping", "ID", ticketId, "STORE", constants.MERCADONA)
+			slog.Info("Ticket is already stored in datastore, skipping", "ID", ticketId, "STORE", constants.CARNICERIA)
 			continue
 		}
 
@@ -49,20 +49,25 @@ func GetTicketList(ctx context.Context, manager gm.Manager, existingEntries sh.E
 			ticketDateComparison = existingEntries[len(existingEntries)-1].Date.Compare(ticketDate)
 		}
 		if ticketDateComparison > 0 {
-			slog.Debug("Last ticket is older than ticket found, exiting", "STORE", constants.ALCAMPO)
+			slog.Debug("Last ticket is older than ticket found, exiting", "STORE", constants.CARNICERIA)
 			break
 		}
 
-		attachment := gm.GetAttachmentFromMessage(ctx, manager, message.Id, message.Payload.Parts[1].Body.AttachmentId)
+		attachmentPart, partErr := types.GetTicketAttachmentPart(message)
+		if partErr != nil {
+			slog.Warn("Skipping ticket: no PDF attachment found", "ERROR", partErr, "STORE", constants.CARNICERIA)
+			continue
+		}
+		attachment := gm.GetAttachmentFromMessage(ctx, manager, message.Id, attachmentPart.Body.AttachmentId)
 
 		readText, err := ocr.ReadText(attachment)
 		if err != nil {
-			slog.Debug("Unable to read attachment from email", "ERROR", err, "STORE", constants.ALCAMPO)
+			slog.Debug("Unable to read attachment from email", "ERROR", err, "STORE", constants.CARNICERIA)
 			continue
 		}
 
 		if !isValidRawTicket(readText) {
-			slog.Info("Parsed ticket is not valid, skipping", "STORE", constants.ALCAMPO)
+			slog.Info("Parsed ticket is not valid, skipping", "STORE", constants.CARNICERIA)
 			continue
 		}
 		ticket := getTicketDetails(readText, knownItems, ticketId, ticketDate, ticketTotal)
@@ -103,7 +108,7 @@ func getTicketDetails(ocrData *ocr.OCRResponse, knownItems types.StoreItems, tic
 	}
 
 	if !items.IsTotalValidWithPrecision(subjectTotal, 0.02) {
-		slog.Warn("Ticket price does not match up, discarding", "STORE", constants.ALCAMPO)
+		slog.Warn("Ticket price does not match up, discarding", "STORE", constants.CARNICERIA)
 		return nil
 	}
 
@@ -121,6 +126,9 @@ func getTicketItems(lines []ocr.OCRLine, knownItems types.StoreItems, subjectTot
 		_, hasTotalString := types.BestMatchFromStrings("TOTAL", lineParts, constants.DefaultFuzzyMatchThreshold)
 		if hasTotalString {
 			slog.Info("Found end of ticket, returning item list", "STORE", constants.CARNICERIA)
+			if len(lineParts) < 4 {
+				return nil, fmt.Errorf("malformed total line: %q", line.Text)
+			}
 			numItems, err := strconv.Atoi(lineParts[1])
 			if err != nil {
 				return nil, fmt.Errorf("error while parsing total number of items: %s", line.Text)
@@ -138,10 +146,13 @@ func getTicketItems(lines []ocr.OCRLine, knownItems types.StoreItems, subjectTot
 
 		matchedName, goodMatch := types.BestMatch(line.Text, knownItems, constants.DefaultFuzzyMatchThreshold)
 		if !goodMatch {
-			slog.Debug("Item not recognized, skipping row", "ITEM", line.Text, "STORE", constants.ALCAMPO)
+			slog.Debug("Item not recognized, skipping row", "ITEM", line.Text, "STORE", constants.CARNICERIA)
 			continue
 		}
 
+		if i+1 >= len(lines) {
+			return nil, fmt.Errorf("ticket truncated: item line has no data line: %q", line.Text)
+		}
 		qty, price, itemTotal, err := getItemData(lines[i+1].Text)
 		if err != nil {
 			return nil, err

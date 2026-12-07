@@ -3,7 +3,6 @@ package utils
 import (
 	"autoGrocery/pkg/constants"
 	"fmt"
-	"hash/fnv"
 	"log/slog"
 	"math"
 	"math/rand"
@@ -38,6 +37,9 @@ func ToCents(x float64) int64 {
 }
 
 func Average(nums []float64) float64 {
+	if len(nums) == 0 {
+		return 0
+	}
 	sum := 0.0
 	for _, num := range nums {
 		sum += num
@@ -46,7 +48,7 @@ func Average(nums []float64) float64 {
 }
 
 func StringToFloat(str string, precision int) float64 {
-	parsed, err := strconv.ParseFloat(strings.TrimSpace(strings.ReplaceAll(str, ",", ".")), 32)
+	parsed, err := strconv.ParseFloat(strings.TrimSpace(strings.ReplaceAll(str, ",", ".")), 64)
 	if err != nil {
 		slog.Debug("Unable to parse float from input string: " + str)
 		return 0
@@ -113,15 +115,6 @@ func Normalize(s string) string {
 		}
 		return ' ' // dots, commas, etc. become spaces
 	}, s)
-	return strings.Join(strings.Fields(s), " ")
-}
-
-func HashString(s string, length int) string {
-	hash := fnv.New64()
-	hash.Write([]byte(s))
-	hashed := strconv.FormatUint(hash.Sum64(), 16)
-	if length > 0 {
-		return hashed[:len(hashed)-length]
-	}
-	return hashed
+	s = strings.Join(strings.Fields(s), " ")
+	return s
 }

@@ -397,15 +397,16 @@ func GetTicketList(ctx context.Context, page DiaPage, existingEntries sh.Entries
 		ticketId, err := getTicketId(&RodElement{ticketElement}, page)
 		if err != nil {
 			slog.Info("Unable to parse ticket id, skipping", "ERROR", err, "STORE", constants.DIA)
+			continue
 		}
 
 		if slices.Contains(excludedIds, ticketId) {
-			slog.Info("Found excluded ticket, discarding", "ID", ticketId, "STORE", constants.MERCADONA)
+			slog.Info("Found excluded ticket, discarding", "ID", ticketId, "STORE", constants.DIA)
 			continue
 		}
 		storedEntryIndex := existingEntries.ContainsId(ticketId)
 		if storedEntryIndex != -1 {
-			slog.Info("Ticket is already stored in datastore, skipping", "ID", ticketId, "STORE", constants.MERCADONA)
+			slog.Info("Ticket is already stored in datastore, skipping", "ID", ticketId, "STORE", constants.DIA)
 			continue
 		}
 		ticket := getTicketDetails(&RodElement{ticketElement}, page, ticketDate, ticketTotal, ticketId)
@@ -433,10 +434,17 @@ func getTicketId(ticketElement DiaElement, page DiaPage) (string, error) {
 		slog.Debug("Ticket button not found", "STORE", constants.DIA)
 	}
 
-	ticketId, err := page.MustElement(SelectorTicketId).Text()
+	idEl, err := page.Element(SelectorTicketId)
+	if err != nil || idEl == nil {
+		slog.Debug("Cannot find ticket id, skipping", "ERROR", err, "STORE", constants.DIA)
+		closeTicketModal(page)
+		return "", fmt.Errorf("cannot find ticket id element: %v", err)
+	}
+	ticketId, err := idEl.Text()
 	if err != nil {
-		slog.Debug("Cannot find ticket id, skipping", "STORE", constants.DIA)
-		return "", fmt.Errorf("cannot find ticket id; %v", err)
+		slog.Debug("Cannot read ticket id text, skipping", "ERROR", err, "STORE", constants.DIA)
+		closeTicketModal(page)
+		return "", fmt.Errorf("cannot read ticket id: %v", err)
 	}
 	ticketId = strings.Replace(ticketId, "Factura simplificada Nº ", "", 1)
 
@@ -641,15 +649,20 @@ func closeTicketModal(page DiaPage) {
 }
 
 func removeCancelledItems(items []internal.Item) []internal.Item {
-	indexes := make([]int, 0)
 	for i, item := range items {
-		if item.Cancelled {
-			for j := range items {
-				if item.Name == items[j].Name {
-					items[j].Amount += item.Amount
-				}
+		if !item.Cancelled {
+			continue
+		}
+		// Offset the cancelled (negative) amount against the first non-cancelled
+		// item with the same name. Break after one match so several cancelled
+		// rows don't compound onto the same item, and cancelled rows never
+		// receive amounts from other cancelled rows.
+		for j := range items {
+			if j == i || items[j].Cancelled || items[j].Name != item.Name {
+				continue
 			}
-			indexes = append(indexes, i)
+			items[j].Amount += item.Amount
+			break
 		}
 	}
 	items = slices.DeleteFunc(items, func(item internal.Item) bool {
@@ -661,7 +674,8 @@ func removeCancelledItems(items []internal.Item) []internal.Item {
 
 func applyDiscounts(items []internal.Item) []internal.Item {
 	for i := range items {
-		if items[i].Discount < 0 {
+		// Guard against division by zero on items without an amount
+		if items[i].Discount < 0 && items[i].Amount != 0 {
 			items[i].Price = items[i].Price + items[i].Discount/items[i].Amount
 		}
 	}

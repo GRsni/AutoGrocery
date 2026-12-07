@@ -23,6 +23,7 @@ import (
 	"github.com/go-rod/rod/lib/devices"
 	"github.com/go-rod/rod/lib/input"
 	"github.com/go-rod/rod/lib/launcher"
+	"google.golang.org/api/gmail/v1"
 )
 
 // Selector constants for Carrefour web scraping.
@@ -190,7 +191,10 @@ func LoginToCarrefour(ctx context.Context, manager gm.Manager, credsPath string)
 	utils.HumanDelay()
 	slog.Debug("Entered user details, waiting for 2FA email", "STORE", constants.CARREFOUR)
 
-	handle2FA(ctx, manager, page)
+	if err := handle2FA(ctx, manager, page); err != nil {
+		slog.Error("2FA handling failed, aborting login", "ERROR", err, "STORE", constants.CARREFOUR)
+		return nil, cleanup, err
+	}
 	utils.HumanDelay()
 	slog.Debug("Entered 2FA code, logging in", "STORE", constants.CARREFOUR)
 
@@ -220,16 +224,19 @@ func LoginToCarrefour(ctx context.Context, manager gm.Manager, credsPath string)
 	return page, cleanup, nil
 }
 
-func handle2FA(ctx context.Context, manager gm.Manager, page *rod.Page) {
-	_, err2FAElement := TFAModalVisible(page)
+func handle2FA(ctx context.Context, manager gm.Manager, page *rod.Page) error {
+	tfaVisible, err2FAElement := TFAModalVisible(page)
 	if err2FAElement != nil {
-		slog.Error("Error while trying to find 2FA element", "ERROR", err2FAElement)
-		return
+		return fmt.Errorf("error while trying to find 2FA element: %w", err2FAElement)
+	}
+	if !tfaVisible {
+		slog.Info("2FA modal not visible, skipping 2FA handling", "STORE", constants.CARREFOUR)
+		return nil
 	}
 
 	code, err2FA := get2FACode(ctx, manager)
 	if err2FA != nil {
-		slog.Error("Error while fetching 2FA code", "ERROR", err2FA, "STORE", constants.CARREFOUR)
+		return fmt.Errorf("error while fetching 2FA code: %w", err2FA)
 	}
 	slog.Debug("Received 2FA message, inputing code", "STORE", constants.CARREFOUR)
 
@@ -244,10 +251,15 @@ func handle2FA(ctx context.Context, manager gm.Manager, page *rod.Page) {
 	page.Mouse.MustMoveTo(900, 730).MustClick("left")
 	time.Sleep(2 * time.Second)
 	page.MustWaitLoad().MustWaitStable()
+	return nil
 }
 
 func TFAModalVisible(page *rod.Page) (bool, error) {
-	frames := page.MustElements("iframe")
+	time.Sleep(3 * time.Second)
+	frames, err := page.Elements("iframe")
+	if err != nil {
+		return false, fmt.Errorf("error while looking for iframes: %w", err)
+	}
 	for _, f := range frames {
 		src, err := f.Attribute("src")
 		if err != nil || src == nil || !strings.Contains(*src, "/access") {
@@ -278,8 +290,21 @@ func get2FACode(ctx context.Context, manager gm.Manager) (string, error) {
 	for {
 		messages := gm.GetMessagesFromLabel(ctx, manager, Gmail2FALabelId)
 		if len(messages) > 0 {
-			latest := messages[0]
-			subject := latest.Payload.Headers[19].Value
+			// Messages.list ordering is not guaranteed — pick the newest message
+			// instead of blindly trusting the first one.
+			var latest *gmail.Message
+			for _, m := range messages {
+				if m != nil && (latest == nil || m.InternalDate > latest.InternalDate) {
+					latest = m
+				}
+			}
+			if latest == nil {
+				return "", fmt.Errorf("2FA label returned only nil messages")
+			}
+			subject := gm.GetMessageSubject(*latest)
+			if subject == "" {
+				return "", fmt.Errorf("2FA message has no subject")
+			}
 			subjectParts := strings.Split(subject, " ")
 			code := subjectParts[len(subjectParts)-1]
 
@@ -309,6 +334,10 @@ func GetTicketList(page CarrefourPage, existingEntries sh.Entries, excludedIds [
 			slog.Debug("Error finding ticket list items", "ERROR", errTicketList, "STORE", constants.CARREFOUR)
 			return []internal.Ticket{}
 		}
+		if i >= len(pageRows) {
+			slog.Warn("Ticket list is shorter than expected, stopping", "INDEX", i, "ROWS", len(pageRows), "STORE", constants.CARREFOUR)
+			break
+		}
 		row := pageRows[i]
 
 		dateStr := strings.TrimSpace(row.MustElement(SelectorTicketDateField).MustText())
@@ -331,7 +360,10 @@ func GetTicketList(page CarrefourPage, existingEntries sh.Entries, excludedIds [
 			continue
 		}
 
-		ticketDateComparison := existingEntries[len(existingEntries)-1].Date.Compare(ticketDate)
+		ticketDateComparison := 1 // default: assume existing entries are newer (stop processing)
+		if len(existingEntries) > 0 {
+			ticketDateComparison = existingEntries[len(existingEntries)-1].Date.Compare(ticketDate)
+		}
 		if ticketDateComparison > 0 {
 			slog.Debug("Last ticket is older than ticket found, exiting", "STORE", constants.CARREFOUR)
 			break
@@ -377,11 +409,13 @@ func getTicketDetails(page CarrefourPage, date time.Time, total float64) *intern
 	items := getItemList(page, hasShowMore)
 
 	totalTicketDiscount := getTotalTicketDiscount(page)
-	if math.Abs(totalTicketDiscount) > 0 {
+	if math.Abs(totalTicketDiscount) > 0 && len(items) > 0 {
 		slog.Info("Found general discount applied to ticket, will be split between items", "DISCOUNT", totalTicketDiscount, "STORE", constants.CARREFOUR)
-		totalDiscountShare := totalTicketDiscount / (float64)(len(items))
+		totalDiscountShare := totalTicketDiscount / float64(len(items))
 		for i := range items {
-			items[i].Price = items[i].Price + totalDiscountShare/items[i].Amount
+			if items[i].Amount != 0 {
+				items[i].Price = items[i].Price + totalDiscountShare/items[i].Amount
+			}
 		}
 	}
 
@@ -438,6 +472,10 @@ func getItemList(page CarrefourPage, hasShowMore bool) internal.Items {
 	for _, row := range rows {
 		name := row.MustElement(SelectorRowFirstCell).MustText()
 		units := utils.ParseQtyWithPrecision(row.MustElement(SelectorRowUnitsSpan).MustText(), 3)
+		if units == 0 {
+			slog.Warn("Item with zero units, skipping", "ITEM", name, "STORE", constants.CARREFOUR)
+			continue
+		}
 		total := utils.ParsePrice(row.MustElement(SelectorRowPriceStrong).MustText())
 		pricePerUnit := total / units
 

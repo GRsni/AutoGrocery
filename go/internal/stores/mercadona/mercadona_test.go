@@ -242,7 +242,7 @@ func Test_getDateFromTicket(t *testing.T) {
 				Payload: &gmail.MessagePart{
 					Parts: []*gmail.MessagePart{
 						nil,
-						{Filename: tt.filename},
+						{Filename: tt.filename, Body: &gmail.MessagePartBody{AttachmentId: "test-attachment-id"}},
 					},
 				},
 			}
@@ -300,7 +300,7 @@ func Test_getTicketTotal(t *testing.T) {
 				Payload: &gmail.MessagePart{
 					Parts: []*gmail.MessagePart{
 						nil,
-						{Filename: tt.filename},
+						{Filename: tt.filename, Body: &gmail.MessagePartBody{AttachmentId: "test-attachment-id"}},
 					},
 				},
 			}
@@ -321,7 +321,7 @@ func Test_getTicketTotal_MalformedFilename(t *testing.T) {
 		Payload: &gmail.MessagePart{
 			Parts: []*gmail.MessagePart{
 				nil,
-				{Filename: "invalid.pdf"},
+				{Filename: "invalid.pdf", Body: &gmail.MessagePartBody{AttachmentId: "test-attachment-id"}},
 			},
 		},
 	}

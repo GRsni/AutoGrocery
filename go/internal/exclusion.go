@@ -8,10 +8,11 @@ import (
 )
 
 type Excluded struct {
-	DiaIDs       []string `json:"dia"`
-	CarrefourIds []string `json:"carrefour"`
-	MercadonaIds []string `json:"mercadona"`
-	AlcampoIds   []string `json:"alcampo"`
+	DiaIDs         []string `json:"dia"`
+	CarrefourIds   []string `json:"carrefour"`
+	MercadonaIds   []string `json:"mercadona"`
+	AlcampoIds     []string `json:"alcampo"`
+	CarniceriaIds  []string `json:"carniceria"`
 }
 
 func LoadExcluded(excludedPath string) (Excluded, error) {

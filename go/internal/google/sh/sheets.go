@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"log/slog"
 	"os"
 	"strings"
@@ -20,6 +19,10 @@ import (
 )
 
 const HeaderSize = 1
+
+// MaxSheetRows bounds the read/write window for a month's ticket sheet.
+// Keep in sync with flow.SheetReadRange.
+const MaxSheetRows = 1000
 
 type Item struct {
 	Name   string
@@ -60,7 +63,9 @@ func (entry Entry) ToValueRange() (*sheets.ValueRange, error) {
 
 	for _, item := range entry.Items {
 		name := item.Name // copy to avoid mutating the original
-		if len(name) > 0 && name[0] == '+' {
+		// Prefix formula triggers (=, +, -, @) so Sheets stores the cell as
+		// text instead of evaluating untrusted OCR/PDF content as a formula.
+		if len(name) > 0 && strings.ContainsRune("=+-@", rune(name[0])) {
 			name = "'" + name
 		}
 		row := []any{"", "", name, item.Amount, item.Price}
@@ -126,20 +131,23 @@ func (r *realService) BatchUpdate(id string, req *sheets.BatchUpdateSpreadsheetR
 	return r.svc.Spreadsheets.BatchUpdate(id, req).Do()
 }
 
-func GetSheetManager(ctx context.Context, config *oauth2.Config, tokFile string, credsFile string, sheetName string) Manager {
+func GetSheetManager(ctx context.Context, config *oauth2.Config, tokFile string, credsFile string, sheetName string) (Manager, error) {
 	sheetService, err := getSheetService(ctx, config, tokFile)
 	if err != nil {
-		log.Fatalf("Unable to retrieve Sheets client: %v", err)
+		return Manager{}, fmt.Errorf("unable to retrieve Sheets client: %w", err)
 	}
 
 	sheetsConfig, err := getSheetsConfig(credsFile)
 	if err != nil {
-		log.Fatalf("Failed to get Sheets config: %v", err)
+		return Manager{}, fmt.Errorf("failed to get Sheets config: %w", err)
 	}
 
-	sheetId, _ := getSheetID(sheetService, sheetsConfig.Sheets.MainID, sheetName)
+	sheetId, err := getSheetID(sheetService, sheetsConfig.Sheets.MainID, sheetName)
+	if err != nil {
+		return Manager{}, fmt.Errorf("failed to resolve sheet %q: %w", sheetName, err)
+	}
 
-	return Manager{config: sheetsConfig, sheetId: sheetId, PageName: sheetName, service: &realService{svc: sheetService}}
+	return Manager{config: sheetsConfig, sheetId: sheetId, PageName: sheetName, service: &realService{svc: sheetService}}, nil
 }
 
 func getSheetService(ctx context.Context, config *oauth2.Config, tokFile string) (*sheets.Service, error) {
@@ -202,6 +210,7 @@ func GetSheetTicketList(manager Manager, cellRange string) ([]Entry, error) {
 	if len(resp.Values) == 0 {
 		slog.Info("No data found in searched sheets range.")
 	} else {
+		reachedRangeEnd := true
 		for rowIndex := 0; rowIndex < len(resp.Values); rowIndex++ {
 			row := resp.Values[rowIndex]
 			if len(row) < 6 {
@@ -209,16 +218,21 @@ func GetSheetTicketList(manager Manager, cellRange string) ([]Entry, error) {
 			}
 			if isRowEmpty(row) {
 				slog.Debug("Empty row found, no more tickets")
+				reachedRangeEnd = false
 				break
 			}
 			ticket, finalRow, errGetSheetEntry := getEntryFromSheet(resp, rowIndex)
 			if errGetSheetEntry != nil {
-				slog.Warn("Error while trying to get entry from sheet", "ERROR", errGetSheetEntry)
-				rowIndex = finalRow
-				continue
+				// Hard error: silently skipping a malformed block would lose
+				// those tickets from dedup and the rewrite could corrupt the
+				// month's history.
+				return nil, fmt.Errorf("malformed sheet at row %d: %w", rowIndex, errGetSheetEntry)
 			}
 			rowIndex = finalRow
 			tickets = append(tickets, *ticket)
+		}
+		if reachedRangeEnd {
+			slog.Warn("Sheet data reaches the end of the read range; tickets beyond it would be missed", "RANGE", readRange, "ROWS", len(resp.Values))
 		}
 	}
 	return tickets, nil
@@ -232,6 +246,9 @@ func getEntryFromSheet(resp *sheets.ValueRange, startingRow int) (*Entry, int, e
 	var ticketId string
 	items := make(Items, 0)
 	row := resp.Values[startingRow]
+	if len(row) < 6 {
+		return nil, startingRow, fmt.Errorf("row %d has %d cells, want 6", startingRow, len(row))
+	}
 
 	if len(utils.ExtractString(row[0])) > 0 && len(utils.ExtractString(row[1])) > 0 {
 		// Found a new ticket, iterate until TOTAL found
@@ -246,6 +263,9 @@ func getEntryFromSheet(resp *sheets.ValueRange, startingRow int) (*Entry, int, e
 			}
 
 			row = resp.Values[j]
+			if len(row) < 6 {
+				return nil, startingRow, fmt.Errorf("ragged row %d inside ticket block: %d cells, want 6", j, len(row))
+			}
 			if utils.ExtractString(row[4]) != "TOTAL" {
 				continue
 			}
@@ -257,6 +277,8 @@ func getEntryFromSheet(resp *sheets.ValueRange, startingRow int) (*Entry, int, e
 		if finalRow == 0 {
 			return nil, len(resp.Values), fmt.Errorf("unable to find TOTAL row in rest of sheet")
 		}
+	} else {
+		return nil, startingRow, fmt.Errorf("row %d has content but no ticket header (date/store cells empty)", startingRow)
 	}
 	ticket := Entry{
 		Date:     date,
@@ -295,6 +317,20 @@ func getEntryItem(row []any) *Item {
 }
 
 func isRowEmpty(row []any) bool {
+	// A fully blank row (all cells empty) ends the ticket list. Without this,
+	// padded empty rows at the end of the read range fell through to
+	// getEntryFromSheet and produced garbage zero entries.
+	allEmpty := true
+	for _, cell := range row {
+		if len(utils.ExtractString(cell)) != 0 {
+			allEmpty = false
+			break
+		}
+	}
+	if allEmpty {
+		return true
+	}
+
 	size := len(row)
 	for i := 0; i < size-1; i++ {
 		if len(utils.ExtractString(row[i])) != 0 {
@@ -388,7 +424,7 @@ func WriteAllTickets(manager Manager, entries []Entry) error {
 			Range: &sheets.GridRange{
 				SheetId:          manager.sheetId,
 				StartRowIndex:    HeaderSize,
-				EndRowIndex:      300,
+				EndRowIndex:      MaxSheetRows,
 				StartColumnIndex: 0,
 				EndColumnIndex:   2,
 			}},

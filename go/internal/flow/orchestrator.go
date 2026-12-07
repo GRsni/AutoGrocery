@@ -42,7 +42,10 @@ var BestMatchFromStrings = types.BestMatchFromStrings
 const CredsFilePath = "config/credentials/secrets.json"
 const TokenFilePath = "config/credentials/token.json"
 const CookiesPath = "config/credentials/cookies-www-dia-es.txt"
-const SheetReadRange = "A2:F300"
+const ExcludedFilePath = "config/excluded.json"
+
+// SheetReadRange bounds the monthly sheet window; keep in sync with sh.MaxSheetRows.
+const SheetReadRange = "A2:F1000"
 
 // Config holds all parameters needed for the full ticket-fetching pipeline.
 type Config struct {
@@ -52,6 +55,7 @@ type Config struct {
 	TokenPath      string
 	CookiesPath    string
 	KnownItems     string
+	ExcludedPath   string
 	SheetReadRange string
 }
 
@@ -63,11 +67,11 @@ func ParseCurrentTimeOverride(startDate *string) time.Time {
 	if *startDate != "01-01-0001" {
 		slog.Debug("Start date provided", "DATE", *startDate)
 		parsedDateOverride, err := time.Parse("02-01-2006", *startDate)
-		slog.Info(parsedDateOverride.String())
 		if err != nil {
-			slog.Info("Unable to parse date override, defaulting to today")
+			slog.Info("Unable to parse date override, defaulting to today", "ERROR", err)
 			currentTime = time.Now()
 		} else {
+			slog.Info("Parsed date override", "DATE", parsedDateOverride.String())
 			currentTime = parsedDateOverride
 		}
 	} else {
@@ -116,10 +120,11 @@ func GetSheetName(currentYear int, currentMonth time.Month) string {
 }
 
 // uploadNewTickets uploads all entries to Google Sheets.
-func uploadNewTickets(newEntryList []sh.Entry, sheetsManager sh.Manager) {
+func uploadNewTickets(newEntryList []sh.Entry, sheetsManager sh.Manager) error {
 	if err := sh.WriteAllTickets(sheetsManager, newEntryList); err != nil {
-		slog.Warn("Failed to upload tickets to sheet (tickets were scraped successfully)", "ERROR", err)
+		return fmt.Errorf("failed to upload tickets to sheet: %w", err)
 	}
+	return nil
 }
 
 // getexistingEntries returns existing entries for a store, or a fake entry if none exist.
@@ -222,7 +227,10 @@ func getDiaTickets(ctx context.Context, existingEntries sh.Entries, excluded int
 func getCarrefourTickets(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excluded internal.Excluded) []internal.Ticket {
 	page, cleanup, err := carrefour.LoginToCarrefour(ctx, manager, CredsFilePath)
 	if err != nil {
-		cleanup()
+		slog.Warn("Unable to fetch tickets from CARREFOUR", "ERROR", err)
+		if cleanup != nil {
+			cleanup()
+		}
 		return []internal.Ticket{}
 	}
 	newTickets := carrefour.GetTicketList(page, existingEntries, excluded.CarrefourIds)
@@ -237,7 +245,7 @@ func getAlcampoTickets(ctx context.Context, manager gm.Manager, existingEntries 
 }
 
 func getCarniceriaTickets(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excluded internal.Excluded, knownItems StoreItems) []internal.Ticket {
-	tickets := butcher.GetTicketList(ctx, manager, existingEntries, excluded.AlcampoIds, knownItems)
+	tickets := butcher.GetTicketList(ctx, manager, existingEntries, excluded.CarniceriaIds, knownItems)
 	return tickets
 }
 
@@ -247,14 +255,8 @@ func getOCRTickets(ctx context.Context, manager gm.Manager, existingEntries sh.E
 }
 
 // getAllTicketsFromStores fetches tickets from all stores concurrently.
-func getAllTicketsFromStores(ctx context.Context, gmManager gm.Manager, sheetEntries []sh.Entry, firstOfMonth time.Time, storesToFetch []string, knownItems Stores) map[string][]internal.Ticket {
+func getAllTicketsFromStores(ctx context.Context, gmManager gm.Manager, sheetEntries []sh.Entry, firstOfMonth time.Time, storesToFetch []string, knownItems Stores, excluded internal.Excluded) map[string][]internal.Ticket {
 	allTickets := make(map[string][]internal.Ticket)
-
-	excluded, errLoadExcluded := internal.LoadExcluded("config/excluded.json")
-	if errLoadExcluded != nil {
-		slog.Warn("Unable to load excluded Ids", "ERROR", errLoadExcluded)
-		return allTickets
-	}
 
 	results := make(chan map[string][]internal.Ticket, len(storesToFetch))
 	var wg sync.WaitGroup
@@ -263,6 +265,13 @@ func getAllTicketsFromStores(ctx context.Context, gmManager gm.Manager, sheetEnt
 		wg.Add(1)
 		go func(store string) {
 			defer wg.Done()
+			// A panic in one store's scraper must not take down the whole run.
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("Store scraper panicked, continuing without its tickets", "STORE", store, "PANIC", r)
+					results <- map[string][]internal.Ticket{store: {}}
+				}
+			}()
 			select {
 			case <-ctx.Done():
 				results <- map[string][]internal.Ticket{store: {}}
@@ -297,6 +306,13 @@ func Run(ctx context.Context, cfg Config) ([]sh.Entry, error) {
 		slog.Warn("Unable to load known store items", "ERROR", err)
 	}
 
+	// Excluded IDs are mandatory: a missing/unreadable file used to silently
+	// skip every store and exit 0. Fail loudly instead.
+	excluded, err := internal.LoadExcluded(cfg.ExcludedPath)
+	if err != nil {
+		return nil, fmt.Errorf("could not load excluded ids from %s: %w", cfg.ExcludedPath, err)
+	}
+
 	currentYear, currentMonth, currentDay := cfg.StartTime.Date()
 	slog.Info(fmt.Sprintf("Current date: %d %s %d", currentYear, constants.FromTimeMonth(currentMonth), currentDay))
 
@@ -304,23 +320,33 @@ func Run(ctx context.Context, cfg Config) ([]sh.Entry, error) {
 
 	firstOfMonth := time.Date(currentYear, currentMonth, 1, 0, 0, 0, 0, time.Now().Location())
 
-	oAuthConfig := token.GetOauthConfig(cfg.CredsPath, sheets.SpreadsheetsScope, gmail.MailGoogleComScope)
+	oAuthConfig, err := token.GetOauthConfig(cfg.CredsPath, sheets.SpreadsheetsScope, gmail.MailGoogleComScope)
+	if err != nil {
+		return nil, fmt.Errorf("could not load OAuth config from %s: %w", cfg.CredsPath, err)
+	}
 
-	gmailManager := gm.GetGmailManager(ctx, oAuthConfig, cfg.TokenPath)
+	gmailManager, err := gm.GetGmailManager(ctx, oAuthConfig, cfg.TokenPath)
+	if err != nil {
+		return nil, fmt.Errorf("could not create Gmail manager: %w", err)
+	}
 
-	sheetsManager := sh.GetSheetManager(ctx, oAuthConfig, cfg.TokenPath, cfg.CredsPath, sheetPageName)
+	sheetsManager, err := sh.GetSheetManager(ctx, oAuthConfig, cfg.TokenPath, cfg.CredsPath, sheetPageName)
+	if err != nil {
+		return nil, fmt.Errorf("could not create Sheets manager: %w", err)
+	}
 
 	slog.Debug("Fetching date column data from " + cfg.SheetReadRange)
 
+	// Never proceed without the existing sheet contents: a failed read used to
+	// degrade into "scrape without dedup", and WriteAllTickets would then
+	// overwrite the month's history with only the newly scraped tickets.
 	ticketsFromSheet, err := sh.GetSheetTicketList(sheetsManager, cfg.SheetReadRange)
 	if err != nil {
-		slog.Warn("Could not load tickets from sheet (will scrape without dedup)", "ERROR", err)
-		ticketsFromSheet = []sh.Entry{}
-	} else {
-		slog.Info(fmt.Sprintf("Fetched %d tickets for %v %v %v", len(ticketsFromSheet), currentYear, constants.FromTimeMonth(currentMonth), currentDay))
+		return nil, fmt.Errorf("could not load existing tickets from sheet, aborting to avoid overwriting history: %w", err)
 	}
+	slog.Info(fmt.Sprintf("Fetched %d tickets for %v %v %v", len(ticketsFromSheet), currentYear, constants.FromTimeMonth(currentMonth), currentDay))
 
-	newTicketsMap := getAllTicketsFromStores(ctx, gmailManager, ticketsFromSheet, firstOfMonth, cfg.Stores, items)
+	newTicketsMap := getAllTicketsFromStores(ctx, gmailManager, ticketsFromSheet, firstOfMonth, cfg.Stores, items, excluded)
 
 	newTicketsList := CombineTickets(newTicketsMap)
 
@@ -329,11 +355,19 @@ func Run(ctx context.Context, cfg Config) ([]sh.Entry, error) {
 		return []sh.Entry{}, nil
 	}
 
-	slog.Info("New tickets collected", "TICKETS", newTicketsList)
+	ticketIDs := make([]string, 0, len(newTicketsList))
+	for _, t := range newTicketsList {
+		ticketIDs = append(ticketIDs, t.Id)
+	}
+	slog.Info("New tickets collected", "COUNT", len(newTicketsList), "IDS", ticketIDs)
 
 	combinedEntries := MergeAllTickets(ticketsFromSheet, newTicketsList)
 
-	uploadNewTickets(combinedEntries, sheetsManager)
+	// Propagate upload failures so the process exits non-zero and systemd
+	// surfaces the problem instead of reporting a false success.
+	if err := uploadNewTickets(combinedEntries, sheetsManager); err != nil {
+		return combinedEntries, err
+	}
 
 	return combinedEntries, nil
 }
