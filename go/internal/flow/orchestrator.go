@@ -7,6 +7,7 @@ import (
 	"autoGrocery/internal/google/sh"
 	"autoGrocery/internal/ocr"
 	"autoGrocery/internal/stores/alcampo"
+	"autoGrocery/internal/stores/aldi"
 	"autoGrocery/internal/stores/butcher"
 	"autoGrocery/internal/stores/carrefour"
 	"autoGrocery/internal/stores/dia"
@@ -59,6 +60,85 @@ type Config struct {
 	KnownItems     string
 	ExcludedPath   string
 	SheetReadRange string
+}
+
+// Run executes the full ticket-fetching pipeline.
+func Run(ctx context.Context, cfg Config) ([]sh.Entry, error) {
+	// Load known store items (for OCR stores that need item price lookups)
+	items, err := LoadKnownStoreItems(cfg.KnownItems)
+	if err != nil {
+		slog.Warn("Unable to load known store items", "ERROR", err)
+	}
+
+	// Excluded IDs are mandatory: a missing/unreadable file used to silently
+	// skip every store and exit 0. Fail loudly instead.
+	excluded, err := internal.LoadExcluded(cfg.ExcludedPath)
+	if err != nil {
+		return nil, fmt.Errorf("could not load excluded ids from %s: %w", cfg.ExcludedPath, err)
+	}
+
+	currentYear, currentMonth, currentDay := cfg.StartTime.Date()
+	slog.Info(fmt.Sprintf("Current date: %d %s %d", currentYear, constants.FromTimeMonth(currentMonth), currentDay))
+
+	sheetPageName := GetSheetName(currentYear, currentMonth)
+
+	firstOfMonth := time.Date(currentYear, currentMonth, 1, 0, 0, 0, 0, time.Now().Location())
+
+	oAuthConfig, err := token.GetOauthConfig(cfg.CredsPath, sheets.SpreadsheetsScope, gmail.MailGoogleComScope)
+	if err != nil {
+		return nil, fmt.Errorf("could not load OAuth config from %s: %w", cfg.CredsPath, err)
+	}
+
+	gmailManager, err := gm.GetGmailManager(ctx, oAuthConfig, cfg.TokenPath)
+	if err != nil {
+		return nil, fmt.Errorf("could not create Gmail manager: %w", err)
+	}
+
+	sheetsManager, err := sh.GetSheetManager(ctx, oAuthConfig, cfg.TokenPath, cfg.CredsPath, sheetPageName)
+	if err != nil {
+		return nil, fmt.Errorf("could not create Sheets manager: %w", err)
+	}
+
+	slog.Debug("Fetching date column data from " + cfg.SheetReadRange)
+
+	// Never proceed without the existing sheet contents: a failed read used to
+	// degrade into "scrape without dedup", and WriteAllTickets would then
+	// overwrite the month's history with only the newly scraped tickets.
+	ticketsFromSheet, err := sh.GetSheetTicketList(sheetsManager, cfg.SheetReadRange)
+	if err != nil {
+		return nil, fmt.Errorf("could not load existing tickets from sheet, aborting to avoid overwriting history: %w", err)
+	}
+	slog.Info(fmt.Sprintf("Fetched %d tickets for %v %v %v", len(ticketsFromSheet), currentYear, constants.FromTimeMonth(currentMonth), currentDay))
+
+	ocrClient, err := ocr.LoadOCRClient()
+	if err != nil {
+		slog.Info("OCR Client could not be loaded, ocr stores will be skipped", "ERROR", err)
+	}
+
+	newTicketsMap := getAllTicketsFromStores(ctx, gmailManager, ocrClient, ticketsFromSheet, firstOfMonth, cfg.Stores, items, excluded)
+
+	newTicketsList := CombineTickets(newTicketsMap)
+
+	if len(newTicketsList) == 0 {
+		slog.Info("No new tickets were loaded from stores, exiting early")
+		return []sh.Entry{}, nil
+	}
+
+	ticketIDs := make([]string, 0, len(newTicketsList))
+	for _, t := range newTicketsList {
+		ticketIDs = append(ticketIDs, t.Id)
+	}
+	slog.Info("New tickets collected", "COUNT", len(newTicketsList), "IDS", ticketIDs)
+
+	combinedEntries := MergeAllTickets(ticketsFromSheet, newTicketsList)
+
+	// Propagate upload failures so the process exits non-zero and systemd
+	// surfaces the problem instead of reporting a false success.
+	if err := uploadNewTickets(combinedEntries, sheetsManager); err != nil {
+		return combinedEntries, err
+	}
+
+	return combinedEntries, nil
 }
 
 // parseCurrentTimeOverride parses the -start flag date string.
@@ -190,7 +270,10 @@ func getTicketsForStore(ctx context.Context, gmManager gm.Manager, ocrClient *ht
 		if ocrClient != nil {
 			newFoundTickets = getCarniceriaTickets(ctx, gmManager, ocrClient, sh.Entries(existingEntries), excluded, knownItems[store])
 		}
-
+	case constants.ALDI:
+		if ocrClient != nil {
+			newFoundTickets = getAldiTickets(ctx, gmManager, ocrClient, sh.Entries(existingEntries), excluded, knownItems[store])
+		}
 	case constants.RODAL_CASH, constants.SUPER_CARMELA:
 		if ocrClient != nil {
 			newFoundTickets = getOCRTickets(ctx, gmManager, sh.Entries(existingEntries), excluded)
@@ -247,6 +330,11 @@ func getCarniceriaTickets(ctx context.Context, manager gm.Manager, ocrClient *ht
 	return tickets
 }
 
+func getAldiTickets(ctx context.Context, manager gm.Manager, ocrClient *http.Client, existingEntries sh.Entries, excluded internal.Excluded, knownItems StoreItems) []internal.Ticket {
+	tickets := aldi.GetTicketList(ctx, manager, ocrClient, existingEntries, excluded.CarniceriaIds, knownItems)
+	return tickets
+}
+
 func getOCRTickets(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excluded internal.Excluded) []internal.Ticket {
 	// placeholder until new stores are implemented
 	return nil
@@ -300,83 +388,4 @@ func getAllTicketsFromStores(
 	}
 
 	return allTickets
-}
-
-// Run executes the full ticket-fetching pipeline.
-func Run(ctx context.Context, cfg Config) ([]sh.Entry, error) {
-	// Load known store items (for OCR stores that need item price lookups)
-	items, err := LoadKnownStoreItems(cfg.KnownItems)
-	if err != nil {
-		slog.Warn("Unable to load known store items", "ERROR", err)
-	}
-
-	// Excluded IDs are mandatory: a missing/unreadable file used to silently
-	// skip every store and exit 0. Fail loudly instead.
-	excluded, err := internal.LoadExcluded(cfg.ExcludedPath)
-	if err != nil {
-		return nil, fmt.Errorf("could not load excluded ids from %s: %w", cfg.ExcludedPath, err)
-	}
-
-	currentYear, currentMonth, currentDay := cfg.StartTime.Date()
-	slog.Info(fmt.Sprintf("Current date: %d %s %d", currentYear, constants.FromTimeMonth(currentMonth), currentDay))
-
-	sheetPageName := GetSheetName(currentYear, currentMonth)
-
-	firstOfMonth := time.Date(currentYear, currentMonth, 1, 0, 0, 0, 0, time.Now().Location())
-
-	oAuthConfig, err := token.GetOauthConfig(cfg.CredsPath, sheets.SpreadsheetsScope, gmail.MailGoogleComScope)
-	if err != nil {
-		return nil, fmt.Errorf("could not load OAuth config from %s: %w", cfg.CredsPath, err)
-	}
-
-	gmailManager, err := gm.GetGmailManager(ctx, oAuthConfig, cfg.TokenPath)
-	if err != nil {
-		return nil, fmt.Errorf("could not create Gmail manager: %w", err)
-	}
-
-	sheetsManager, err := sh.GetSheetManager(ctx, oAuthConfig, cfg.TokenPath, cfg.CredsPath, sheetPageName)
-	if err != nil {
-		return nil, fmt.Errorf("could not create Sheets manager: %w", err)
-	}
-
-	slog.Debug("Fetching date column data from " + cfg.SheetReadRange)
-
-	// Never proceed without the existing sheet contents: a failed read used to
-	// degrade into "scrape without dedup", and WriteAllTickets would then
-	// overwrite the month's history with only the newly scraped tickets.
-	ticketsFromSheet, err := sh.GetSheetTicketList(sheetsManager, cfg.SheetReadRange)
-	if err != nil {
-		return nil, fmt.Errorf("could not load existing tickets from sheet, aborting to avoid overwriting history: %w", err)
-	}
-	slog.Info(fmt.Sprintf("Fetched %d tickets for %v %v %v", len(ticketsFromSheet), currentYear, constants.FromTimeMonth(currentMonth), currentDay))
-
-	ocrClient, err := ocr.LoadOCRClient()
-	if err != nil {
-		slog.Info("OCR Client could not be loaded, ocr stores will be skipped", "ERROR", err)
-	}
-
-	newTicketsMap := getAllTicketsFromStores(ctx, gmailManager, ocrClient, ticketsFromSheet, firstOfMonth, cfg.Stores, items, excluded)
-
-	newTicketsList := CombineTickets(newTicketsMap)
-
-	if len(newTicketsList) == 0 {
-		slog.Info("No new tickets were loaded from stores, exiting early")
-		return []sh.Entry{}, nil
-	}
-
-	ticketIDs := make([]string, 0, len(newTicketsList))
-	for _, t := range newTicketsList {
-		ticketIDs = append(ticketIDs, t.Id)
-	}
-	slog.Info("New tickets collected", "COUNT", len(newTicketsList), "IDS", ticketIDs)
-
-	combinedEntries := MergeAllTickets(ticketsFromSheet, newTicketsList)
-
-	// Propagate upload failures so the process exits non-zero and systemd
-	// surfaces the problem instead of reporting a false success.
-	if err := uploadNewTickets(combinedEntries, sheetsManager); err != nil {
-		return combinedEntries, err
-	}
-
-	return combinedEntries, nil
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/adrg/strutil/metrics"
 	"google.golang.org/api/gmail/v1"
 
+	"autoGrocery/internal/google/gm"
 	"autoGrocery/pkg/constants"
 	"autoGrocery/utils"
 )
@@ -79,14 +80,11 @@ func LoadKnownStoreItems(filePath string) (Stores, error) {
 }
 
 func GetTicketInfo(m *gmail.Message) (time.Time, float64, error) {
-	if m == nil || m.Payload == nil {
+	subject := strings.ToUpper(gm.GetMessageSubject(*m))
+	if subject == "" {
 		return time.Time{}, 0.0, fmt.Errorf("nil message or payload")
 	}
 
-	if len(m.Payload.Headers) < 4 {
-		return time.Time{}, 0.0, fmt.Errorf("ticket subject has fewer than 4 headers: %d", len(m.Payload.Headers))
-	}
-	subject := strings.ToUpper(m.Payload.Headers[3].Value)
 	parts := strings.Split(subject, " ")
 	if len(parts) < 4 {
 		return time.Time{}, 0.0, fmt.Errorf("ticket subject does not have all required parts %s", subject)

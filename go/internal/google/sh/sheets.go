@@ -360,7 +360,7 @@ func GetAllEntriesForStore(allEntries []Entry, store string, firstOfMonth time.T
 			entries = append(entries, entry)
 		}
 	}
-	if len(allEntries) == 0 {
+	if len(entries) == 0 {
 		slog.Info("No tickets found for store, using first of month date", "STORE", store, "DATE", firstOfMonth)
 		entries = append(entries, Entry{Id: "FAKE", Date: firstOfMonth, Total: 0})
 	}
