@@ -27,7 +27,18 @@ type OCRResponse struct {
 	Lines      []OCRLine `json:"lines"`
 }
 
-func ReadText(imageData []byte) (*OCRResponse, error) {
+func LoadOCRClient() (*http.Client, error) {
+	// CPU-only OCR on a Pi can be slow, so use a generous timeout
+	client := &http.Client{Timeout: constants.OCRTimeoutSeconds * time.Second}
+
+	err := checkHealth(client, constants.OCRUrl)
+	if err != nil {
+		return nil, fmt.Errorf("ocr service was not healthy: %v", err)
+	}
+	return client, nil
+}
+
+func ReadText(client *http.Client, imageData []byte) (*OCRResponse, error) {
 
 	body, err := json.Marshal(map[string]string{
 		"image": base64.StdEncoding.EncodeToString(imageData),
@@ -36,15 +47,7 @@ func ReadText(imageData []byte) (*OCRResponse, error) {
 		return nil, fmt.Errorf("unable to marshal imagedata: %v", err)
 	}
 
-	// CPU-only OCR on a Pi can be slow, so use a generous timeout
-	client := &http.Client{Timeout: constants.OCRTimeoutSeconds * time.Second}
-
-	err = checkHealth(*client, constants.OCRUrl)
-	if err != nil {
-		return nil, fmt.Errorf("ocr service was not healthy: %v", err)
-	}
-
-	rawResponse, err := callOCRService(*client, constants.OCRUrl, body)
+	rawResponse, err := callOCRService(client, constants.OCRUrl, body)
 	if err != nil {
 		return nil, fmt.Errorf("unable to find text in image: %v", err)
 	}
@@ -53,7 +56,7 @@ func ReadText(imageData []byte) (*OCRResponse, error) {
 
 }
 
-func checkHealth(client http.Client, url string) error {
+func checkHealth(client *http.Client, url string) error {
 	check, err := client.Get(url + "/health")
 	if err != nil {
 		return err
@@ -74,7 +77,7 @@ func checkHealth(client http.Client, url string) error {
 	return nil
 }
 
-func callOCRService(client http.Client, url string, body []byte) (*OCRResponse, error) {
+func callOCRService(client *http.Client, url string, body []byte) (*OCRResponse, error) {
 
 	resp, err := client.Post(url+"/ocr", "application/json", bytes.NewReader(body))
 	if err != nil {

@@ -182,7 +182,7 @@ func TestGetLastEntryForStore(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := GetAllStoreEntries(tt.tickets, tt.shop)
+			got := GetAllEntriesForStore(tt.tickets, tt.shop, d(1))
 			if len(got) == 0 {
 				// Empty result is expected for "store not present" or "empty slice" cases
 				if tt.wantRow != -1 && tt.wantRow != 0 {
@@ -1293,7 +1293,7 @@ func TestGetLastEntryForStore_Fields(t *testing.T) {
 		{Store: "MERCADONA", Date: d(3), Id: "M002", FirstRow: 11, LastRow: 15, Total: 89.99},
 	}
 
-	got := GetAllStoreEntries(tickets, "MERCADONA")
+	got := GetAllEntriesForStore(tickets, "MERCADONA", d(1))
 	if len(got) == 0 {
 		t.Fatal("got empty slice, want entry")
 	}

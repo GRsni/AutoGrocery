@@ -5,6 +5,7 @@ import (
 	"autoGrocery/internal/flow/types"
 	"autoGrocery/internal/google/gm"
 	"autoGrocery/internal/google/sh"
+	"autoGrocery/internal/ocr"
 	"autoGrocery/internal/stores/alcampo"
 	"autoGrocery/internal/stores/butcher"
 	"autoGrocery/internal/stores/carrefour"
@@ -16,6 +17,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/http"
 	"slices"
 	"sort"
 	"strings"
@@ -27,16 +29,16 @@ import (
 )
 
 // Re-export types so existing callers (tests, other packages) don't break.
-type StoreItem     = types.StoreItem
-type Listable      = types.Listable
-type StoreItems    = types.StoreItems
-type Stores        = types.Stores
-type Match         = types.Match
+type StoreItem = types.StoreItem
+type Listable = types.Listable
+type StoreItems = types.StoreItems
+type Stores = types.Stores
+type Match = types.Match
 
 // Re-export functions for backward compatibility.
 var LoadKnownStoreItems = types.LoadKnownStoreItems
-var GetTicketInfo       = types.GetTicketInfo
-var BestMatch           = types.BestMatch
+var GetTicketInfo = types.GetTicketInfo
+var BestMatch = types.BestMatch
 var BestMatchFromStrings = types.BestMatchFromStrings
 
 const CredsFilePath = "config/credentials/secrets.json"
@@ -127,18 +129,6 @@ func uploadNewTickets(newEntryList []sh.Entry, sheetsManager sh.Manager) error {
 	return nil
 }
 
-// getexistingEntries returns existing entries for a store, or a fake entry if none exist.
-func getexistingEntries(allEntries []sh.Entry, store string, firstOfMonth time.Time) []sh.Entry {
-	if len(allEntries) == 0 {
-		slog.Info("No last ticket found for store, using first of month date", "STORE", store, "DATE", firstOfMonth)
-		fakeEntry := sh.Entry{Id: "FAKE", Date: firstOfMonth, Total: 0}
-		return []sh.Entry{fakeEntry}
-	}
-
-	slog.Info("Last ticket found for store, using all entries", "STORE", store)
-	return allEntries
-}
-
 // CombineTickets flattens a map of tickets by store into a single sorted slice.
 func CombineTickets(allTickets map[string][]internal.Ticket) []internal.Ticket {
 	ticketList := make([]internal.Ticket, 0)
@@ -183,7 +173,7 @@ func MergeAllTickets(sheetEntries []sh.Entry, newTickets []internal.Ticket) []sh
 }
 
 // getTicketsForStore dispatches to the appropriate store-specific fetcher.
-func getTicketsForStore(ctx context.Context, gmManager gm.Manager, store string, existingEntries []sh.Entry, excluded internal.Excluded, knownItems Stores) []internal.Ticket {
+func getTicketsForStore(ctx context.Context, gmManager gm.Manager, ocrClient *http.Client, store string, existingEntries []sh.Entry, excluded internal.Excluded, knownItems Stores) []internal.Ticket {
 	var newFoundTickets []internal.Ticket
 	switch store {
 	case constants.MERCADONA:
@@ -193,11 +183,19 @@ func getTicketsForStore(ctx context.Context, gmManager gm.Manager, store string,
 	case constants.CARREFOUR:
 		newFoundTickets = getCarrefourTickets(ctx, gmManager, sh.Entries(existingEntries), excluded)
 	case constants.ALCAMPO:
-		newFoundTickets = getAlcampoTickets(ctx, gmManager, sh.Entries(existingEntries), excluded, knownItems[store])
+		if ocrClient != nil {
+			newFoundTickets = getAlcampoTickets(ctx, gmManager, ocrClient, sh.Entries(existingEntries), excluded, knownItems[store])
+		}
 	case constants.CARNICERIA:
-		newFoundTickets = getCarniceriaTickets(ctx, gmManager, sh.Entries(existingEntries), excluded, knownItems[store])
+		if ocrClient != nil {
+			newFoundTickets = getCarniceriaTickets(ctx, gmManager, ocrClient, sh.Entries(existingEntries), excluded, knownItems[store])
+		}
+
 	case constants.RODAL_CASH, constants.SUPER_CARMELA:
-		newFoundTickets = getOCRTickets(ctx, gmManager, sh.Entries(existingEntries), excluded)
+		if ocrClient != nil {
+			newFoundTickets = getOCRTickets(ctx, gmManager, sh.Entries(existingEntries), excluded)
+		}
+
 	}
 	slog.Info("Found new tickets", "TICKETS", len(newFoundTickets), "STORE", store)
 	return newFoundTickets
@@ -239,13 +237,13 @@ func getCarrefourTickets(ctx context.Context, manager gm.Manager, existingEntrie
 	return newTickets
 }
 
-func getAlcampoTickets(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excluded internal.Excluded, knownItems StoreItems) []internal.Ticket {
-	tickets := alcampo.GetTicketList(ctx, manager, existingEntries, excluded.AlcampoIds, knownItems)
+func getAlcampoTickets(ctx context.Context, manager gm.Manager, ocrClient *http.Client, existingEntries sh.Entries, excluded internal.Excluded, knownItems StoreItems) []internal.Ticket {
+	tickets := alcampo.GetTicketList(ctx, manager, ocrClient, existingEntries, excluded.AlcampoIds, knownItems)
 	return tickets
 }
 
-func getCarniceriaTickets(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excluded internal.Excluded, knownItems StoreItems) []internal.Ticket {
-	tickets := butcher.GetTicketList(ctx, manager, existingEntries, excluded.CarniceriaIds, knownItems)
+func getCarniceriaTickets(ctx context.Context, manager gm.Manager, ocrClient *http.Client, existingEntries sh.Entries, excluded internal.Excluded, knownItems StoreItems) []internal.Ticket {
+	tickets := butcher.GetTicketList(ctx, manager, ocrClient, existingEntries, excluded.CarniceriaIds, knownItems)
 	return tickets
 }
 
@@ -255,7 +253,15 @@ func getOCRTickets(ctx context.Context, manager gm.Manager, existingEntries sh.E
 }
 
 // getAllTicketsFromStores fetches tickets from all stores concurrently.
-func getAllTicketsFromStores(ctx context.Context, gmManager gm.Manager, sheetEntries []sh.Entry, firstOfMonth time.Time, storesToFetch []string, knownItems Stores, excluded internal.Excluded) map[string][]internal.Ticket {
+func getAllTicketsFromStores(
+	ctx context.Context,
+	gmManager gm.Manager,
+	ocrClient *http.Client,
+	sheetEntries []sh.Entry,
+	firstOfMonth time.Time,
+	storesToFetch []string,
+	knownItems Stores,
+	excluded internal.Excluded) map[string][]internal.Ticket {
 	allTickets := make(map[string][]internal.Ticket)
 
 	results := make(chan map[string][]internal.Ticket, len(storesToFetch))
@@ -278,10 +284,8 @@ func getAllTicketsFromStores(ctx context.Context, gmManager gm.Manager, sheetEnt
 				return
 			default:
 			}
-			lastEntryFromSheets := sh.GetAllStoreEntries(sheetEntries, store)
-			existingEntries := getexistingEntries(lastEntryFromSheets, store, firstOfMonth)
-
-			newFoundTickets := getTicketsForStore(ctx, gmManager, store, existingEntries, excluded, knownItems)
+			existingEntries := sh.GetAllEntriesForStore(sheetEntries, store, firstOfMonth)
+			newFoundTickets := getTicketsForStore(ctx, gmManager, ocrClient, store, existingEntries, excluded, knownItems)
 			results <- map[string][]internal.Ticket{store: newFoundTickets}
 		}(store)
 	}
@@ -346,7 +350,12 @@ func Run(ctx context.Context, cfg Config) ([]sh.Entry, error) {
 	}
 	slog.Info(fmt.Sprintf("Fetched %d tickets for %v %v %v", len(ticketsFromSheet), currentYear, constants.FromTimeMonth(currentMonth), currentDay))
 
-	newTicketsMap := getAllTicketsFromStores(ctx, gmailManager, ticketsFromSheet, firstOfMonth, cfg.Stores, items, excluded)
+	ocrClient, err := ocr.LoadOCRClient()
+	if err != nil {
+		slog.Info("OCR Client could not be loaded, ocr stores will be skipped", "ERROR", err)
+	}
+
+	newTicketsMap := getAllTicketsFromStores(ctx, gmailManager, ocrClient, ticketsFromSheet, firstOfMonth, cfg.Stores, items, excluded)
 
 	newTicketsList := CombineTickets(newTicketsMap)
 

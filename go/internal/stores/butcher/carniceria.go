@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,7 +21,7 @@ import (
 const GmailLabelId = "Label_7244902954314833739"
 const TicketHeaderRows = 13
 
-func GetTicketList(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excludedIds []string, knownItems types.StoreItems) []internal.Ticket {
+func GetTicketList(ctx context.Context, manager gm.Manager, ocrClient *http.Client, existingEntries sh.Entries, excludedIds []string, knownItems types.StoreItems) []internal.Ticket {
 
 	messages := gm.GetMessagesFromLabel(ctx, manager, GmailLabelId)
 	tickets := make([]internal.Ticket, 0, len(messages))
@@ -60,7 +61,7 @@ func GetTicketList(ctx context.Context, manager gm.Manager, existingEntries sh.E
 		}
 		attachment := gm.GetAttachmentFromMessage(ctx, manager, message.Id, attachmentPart.Body.AttachmentId)
 
-		readText, err := ocr.ReadText(attachment)
+		readText, err := ocr.ReadText(ocrClient, attachment)
 		if err != nil {
 			slog.Debug("Unable to read attachment from email", "ERROR", err, "STORE", constants.CARNICERIA)
 			continue

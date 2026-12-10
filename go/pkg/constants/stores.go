@@ -9,8 +9,9 @@ const SUPER_CARMELA = "SUPER CARMELA"
 const CHINO = "CHINO"
 const CARNICERIA = "CARNICERIA"
 const FRUTERIA = "FRUTERÍA"
+const ALDI = "ALDI"
 
-var OCRStores = []string{RODAL_CASH, ALCAMPO, SUPER_CARMELA, CARNICERIA}
+var OCRStores = []string{RODAL_CASH, ALCAMPO, SUPER_CARMELA, CARNICERIA, ALDI}
 var DigitalStores = []string{MERCADONA, DIA, CARREFOUR}
 var AllStores = append(OCRStores, DigitalStores...)
 

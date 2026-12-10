@@ -352,12 +352,17 @@ func GetLastWrittenRowIndex(entries []Entry) int {
 	return lastRow
 }
 
-func GetAllStoreEntries(allEntries []Entry, storeName string) []Entry {
+// getexistingEntries returns existing entries for a store, or a fake entry if none exist.
+func GetAllEntriesForStore(allEntries []Entry, store string, firstOfMonth time.Time) []Entry {
 	entries := make([]Entry, 0)
 	for _, entry := range allEntries {
-		if entry.Store == storeName {
+		if entry.Store == store {
 			entries = append(entries, entry)
 		}
+	}
+	if len(allEntries) == 0 {
+		slog.Info("No tickets found for store, using first of month date", "STORE", store, "DATE", firstOfMonth)
+		entries = append(entries, Entry{Id: "FAKE", Date: firstOfMonth, Total: 0})
 	}
 
 	return entries
