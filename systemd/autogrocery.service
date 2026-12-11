@@ -10,7 +10,8 @@ ExecStart=/usr/bin/docker run \
     --rm \
     --name autogrocery \
     -v /home/<user>/autogrocery/config:/app/config \
-    autogrocery:latest
+    autogrocery:latest \
+    --stores DIGITAL
 TimeoutStartSec=1800
 
 [Install]

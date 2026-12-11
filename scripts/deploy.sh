@@ -187,9 +187,20 @@ echo "  Uploading systemd files..."
 sed "s|<user>|${REMOTE_USER}|g" "$SERVICE_FILE" | ssh "$HOST" "sudo tee /etc/systemd/system/autogrocery.service"
 cat "$TIMER_FILE" | ssh "$HOST" "sudo tee /etc/systemd/system/autogrocery.timer"
 
-echo "  Reloading systemd and enabling timer..."
+# OCR-only stores (runs at 10am when PC is likely on)
+OCR_SERVICE_FILE="${SCRIPT_DIR}/../systemd/autogrocery-ocr.service"
+OCR_TIMER_FILE="${SCRIPT_DIR}/../systemd/autogrocery-ocr.timer"
+if [ -f "$OCR_SERVICE_FILE" ] && [ -f "$OCR_TIMER_FILE" ]; then
+    sed "s|<user>|${REMOTE_USER}|g" "$OCR_SERVICE_FILE" | ssh "$HOST" "sudo tee /etc/systemd/system/autogrocery-ocr.service"
+    cat "$OCR_TIMER_FILE" | ssh "$HOST" "sudo tee /etc/systemd/system/autogrocery-ocr.timer"
+fi
+
+echo "  Reloading systemd and enabling timers..."
 ssh "$HOST" "sudo systemctl daemon-reload && sudo systemctl enable --now autogrocery.timer"
+if [ -f "$OCR_SERVICE_FILE" ] && [ -f "$OCR_TIMER_FILE" ]; then
+    ssh "$HOST" "sudo systemctl enable --now autogrocery-ocr.timer"
+fi
 
 echo ""
-echo "Done! autoGrocery will run daily at 3:00 AM."
-echo "Check status: ssh $HOST 'systemctl status autogrocery.timer'"
+echo "Done! autoGrocery will run daily at 3:00 AM (DIGITAL stores only) and 10:00 AM (OCR stores only)."
+echo "Check status: ssh $HOST 'systemctl list-timers autogrocery*'"
