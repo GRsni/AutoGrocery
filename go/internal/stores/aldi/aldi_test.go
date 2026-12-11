@@ -3,9 +3,7 @@ package aldi
 import (
 	"autoGrocery/internal/flow/types"
 	"autoGrocery/internal/ocr"
-	"autoGrocery/pkg/constants"
 	"testing"
-	"time"
 )
 
 // Aldi tickets are read from OCR. Lines are normalized (uppercase) and item
@@ -275,70 +273,5 @@ func TestGetTicketItems_EmptyLines(t *testing.T) {
 	}
 	if len(items) != 0 {
 		t.Errorf("getTicketItems() returned %d items for empty lines, want 0", len(items))
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Tests for getTicketDetails
-// ---------------------------------------------------------------------------
-
-func TestGetTicketDetails_Success(t *testing.T) {
-	ticketDate := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
-	ticketId := "2026-12-05-3.48"
-
-	ticket := getTicketDetails(&ocr.OCRResponse{Lines: fullTicketLines()}, testKnownItems, ticketId, ticketDate, ticketTotal)
-	if ticket == nil {
-		t.Fatal("getTicketDetails() returned nil for valid data")
-	}
-	if ticket.Store != constants.ALDI {
-		t.Errorf("ticket.Store = %q, want %q", ticket.Store, constants.ALDI)
-	}
-	if ticket.Id != ticketId {
-		t.Errorf("ticket.Id = %q, want %q", ticket.Id, ticketId)
-	}
-	if ticket.Total != ticketTotal {
-		t.Errorf("ticket.Total = %.2f, want %.2f", ticket.Total, ticketTotal)
-	}
-	if !ticket.Date.Equal(ticketDate) {
-		t.Errorf("ticket.Date = %v, want %v", ticket.Date, ticketDate)
-	}
-	if len(ticket.Items) != 3 {
-		t.Errorf("ticket has %d items, want 3", len(ticket.Items))
-	}
-}
-
-func TestGetTicketDetails_TotalMismatch(t *testing.T) {
-	lines := fullTicketLines()
-	lines[len(lines)-1] = ocr.OCRLine{Text: "PAGAR TOTAL 9 99"}
-
-	ticket := getTicketDetails(&ocr.OCRResponse{Lines: lines}, testKnownItems, "test-id", time.Now(), ticketTotal)
-	if ticket != nil {
-		t.Error("getTicketDetails() should return nil when totals don't match")
-	}
-}
-
-func TestGetTicketDetails_NilOCR(t *testing.T) {
-	ticket := getTicketDetails(nil, testKnownItems, "test-id", time.Now(), ticketTotal)
-	if ticket != nil {
-		t.Error("getTicketDetails() should return nil for nil OCR response")
-	}
-}
-
-func TestGetTicketDetails_EmptyLines(t *testing.T) {
-	ticket := getTicketDetails(&ocr.OCRResponse{Lines: []ocr.OCRLine{}}, testKnownItems, "test-id", time.Now(), ticketTotal)
-	if ticket != nil {
-		t.Error("getTicketDetails() should return nil for empty OCR lines")
-	}
-}
-
-func TestGetTicketDetails_UsesTicketId(t *testing.T) {
-	customId := "CUSTOM-ID-FROM-EMAIL"
-
-	ticket := getTicketDetails(&ocr.OCRResponse{Lines: fullTicketLines()}, testKnownItems, customId, time.Now(), ticketTotal)
-	if ticket == nil {
-		t.Fatal("getTicketDetails() returned nil")
-	}
-	if ticket.Id != customId {
-		t.Errorf("ticket.Id = %q, want %q", ticket.Id, customId)
 	}
 }

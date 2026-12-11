@@ -18,7 +18,7 @@ var (
 // setupLogger configures the default slog handler. The level defaults to Info;
 // set LOG_LEVEL=debug for troubleshooting (debug output contains ticket details).
 func setupLogger() {
-	level := slog.LevelInfo
+	level := slog.LevelDebug
 	if envLevel, ok := os.LookupEnv("LOG_LEVEL"); ok {
 		var parsed slog.Level
 		if err := parsed.UnmarshalText([]byte(envLevel)); err != nil {

@@ -6,6 +6,7 @@ import (
 	"autoGrocery/internal/google/gm"
 	"autoGrocery/internal/google/sh"
 	"autoGrocery/internal/ocr"
+	"autoGrocery/internal/ocrstore"
 	"autoGrocery/internal/stores/alcampo"
 	"autoGrocery/internal/stores/aldi"
 	"autoGrocery/internal/stores/butcher"
@@ -262,21 +263,9 @@ func getTicketsForStore(ctx context.Context, gmManager gm.Manager, ocrClient *ht
 		newFoundTickets = getDiaTickets(ctx, sh.Entries(existingEntries), excluded)
 	case constants.CARREFOUR:
 		newFoundTickets = getCarrefourTickets(ctx, gmManager, sh.Entries(existingEntries), excluded)
-	case constants.ALCAMPO:
+	case constants.ALCAMPO, constants.CARNICERIA, constants.ALDI, constants.RODAL_CASH, constants.SUPER_CARMELA:
 		if ocrClient != nil {
-			newFoundTickets = getAlcampoTickets(ctx, gmManager, ocrClient, sh.Entries(existingEntries), excluded, knownItems[store])
-		}
-	case constants.CARNICERIA:
-		if ocrClient != nil {
-			newFoundTickets = getCarniceriaTickets(ctx, gmManager, ocrClient, sh.Entries(existingEntries), excluded, knownItems[store])
-		}
-	case constants.ALDI:
-		if ocrClient != nil {
-			newFoundTickets = getAldiTickets(ctx, gmManager, ocrClient, sh.Entries(existingEntries), excluded, knownItems[store])
-		}
-	case constants.RODAL_CASH, constants.SUPER_CARMELA:
-		if ocrClient != nil {
-			newFoundTickets = getOCRTickets(ctx, gmManager, sh.Entries(existingEntries), excluded)
+			newFoundTickets = getOCRTickets(ctx, gmManager, ocrClient, store, sh.Entries(existingEntries), excluded, knownItems)
 		}
 
 	}
@@ -320,24 +309,30 @@ func getCarrefourTickets(ctx context.Context, manager gm.Manager, existingEntrie
 	return newTickets
 }
 
-func getAlcampoTickets(ctx context.Context, manager gm.Manager, ocrClient *http.Client, existingEntries sh.Entries, excluded internal.Excluded, knownItems StoreItems) []internal.Ticket {
-	tickets := alcampo.GetTicketList(ctx, manager, ocrClient, existingEntries, excluded.AlcampoIds, knownItems)
-	return tickets
+// ocrSpecForStore returns the pipeline spec for an OCR store. Stores without
+// a spec yet (RODAL_CASH, SUPER_CARMELA) return false and are skipped with a
+// warning instead of silently fetching nothing.
+func ocrSpecForStore(store string) (ocrstore.Spec, bool) {
+	switch store {
+	case constants.ALCAMPO:
+		return alcampo.Spec(), true
+	case constants.CARNICERIA:
+		return butcher.Spec(), true
+	case constants.ALDI:
+		return aldi.Spec(), true
+	}
+	return ocrstore.Spec{}, false
 }
 
-func getCarniceriaTickets(ctx context.Context, manager gm.Manager, ocrClient *http.Client, existingEntries sh.Entries, excluded internal.Excluded, knownItems StoreItems) []internal.Ticket {
-	tickets := butcher.GetTicketList(ctx, manager, ocrClient, existingEntries, excluded.CarniceriaIds, knownItems)
-	return tickets
-}
-
-func getAldiTickets(ctx context.Context, manager gm.Manager, ocrClient *http.Client, existingEntries sh.Entries, excluded internal.Excluded, knownItems StoreItems) []internal.Ticket {
-	tickets := aldi.GetTicketList(ctx, manager, ocrClient, existingEntries, excluded.AldiIds, knownItems)
-	return tickets
-}
-
-func getOCRTickets(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excluded internal.Excluded) []internal.Ticket {
-	// placeholder until new stores are implemented
-	return nil
+// getOCRTickets runs the shared OCR pipeline for the given store. All OCR
+// stores funnel through here; store specifics come from the spec lookup.
+func getOCRTickets(ctx context.Context, manager gm.Manager, ocrClient *http.Client, store string, existingEntries sh.Entries, excluded internal.Excluded, knownItems Stores) []internal.Ticket {
+	spec, ok := ocrSpecForStore(store)
+	if !ok {
+		slog.Warn("OCR store is not implemented yet, skipping", "STORE", store)
+		return nil
+	}
+	return ocrstore.GetTicketList(ctx, manager, ocrClient, existingEntries, excluded, spec, knownItems[store])
 }
 
 // getAllTicketsFromStores fetches tickets from all stores concurrently.
