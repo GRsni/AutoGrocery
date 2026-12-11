@@ -80,6 +80,9 @@ func LoadKnownStoreItems(filePath string) (Stores, error) {
 }
 
 func GetTicketInfo(m *gmail.Message) (time.Time, float64, error) {
+	if m == nil {
+		return time.Time{}, 0.0, fmt.Errorf("nil message or payload")
+	}
 	subject := strings.ToUpper(gm.GetMessageSubject(*m))
 	if subject == "" {
 		return time.Time{}, 0.0, fmt.Errorf("nil message or payload")

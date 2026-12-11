@@ -175,7 +175,9 @@ func TestGetLastEntryForStore(t *testing.T) {
 	}{
 		{"returns last MERCADONA", tickets, "MERCADONA", "MERCADONA", 9},
 		{"returns last DIA", tickets, "DIA", "DIA", 13},
-		{"store not present", tickets, "CARREFOUR", "", -1},
+		// A store with no entries gets a FAKE seed entry (FirstRow 0),
+		// same as the empty-slice case
+		{"store not present", tickets, "CARREFOUR", "", 0},
 		{"empty slice", []Entry{}, "MERCADONA", "", 0},
 		{"single matching entry", tickets[:1], "MERCADONA", "MERCADONA", 1},
 	}
@@ -184,11 +186,7 @@ func TestGetLastEntryForStore(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := GetAllEntriesForStore(tt.tickets, tt.shop, d(1))
 			if len(got) == 0 {
-				// Empty result is expected for "store not present" or "empty slice" cases
-				if tt.wantRow != -1 && tt.wantRow != 0 {
-					t.Errorf("GetAllStoreEntries(%q) returned empty, want non-empty", tt.shop)
-				}
-				return
+				t.Fatalf("GetAllEntriesForStore(%q) returned empty, want at least the FAKE seed entry", tt.shop)
 			}
 			last := got[len(got)-1]
 			if last.Store != tt.wantStore {
@@ -200,6 +198,27 @@ func TestGetLastEntryForStore(t *testing.T) {
 		})
 	}
 
+}
+
+// A store missing from the sheet gets a FAKE entry seeded at firstOfMonth so
+// the store's ticket loop has a date baseline to compare against.
+func TestGetAllEntriesForStore_FakeEntrySeeded(t *testing.T) {
+	tickets := []Entry{
+		{Store: "MERCADONA", Date: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), FirstRow: 1},
+	}
+	firstOfMonth := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	got := GetAllEntriesForStore(tickets, "DIA", firstOfMonth)
+	if len(got) != 1 {
+		t.Fatalf("GetAllEntriesForStore() returned %d entries, want 1 (FAKE seed)", len(got))
+	}
+	fake := got[0]
+	if fake.Id != "FAKE" {
+		t.Errorf("FAKE entry Id = %q, want %q", fake.Id, "FAKE")
+	}
+	if !fake.Date.Equal(firstOfMonth) {
+		t.Errorf("FAKE entry Date = %v, want %v", fake.Date, firstOfMonth)
+	}
 }
 
 // ---------------------------------------------------------------------------

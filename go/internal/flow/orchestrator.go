@@ -331,7 +331,7 @@ func getCarniceriaTickets(ctx context.Context, manager gm.Manager, ocrClient *ht
 }
 
 func getAldiTickets(ctx context.Context, manager gm.Manager, ocrClient *http.Client, existingEntries sh.Entries, excluded internal.Excluded, knownItems StoreItems) []internal.Ticket {
-	tickets := aldi.GetTicketList(ctx, manager, ocrClient, existingEntries, excluded.CarniceriaIds, knownItems)
+	tickets := aldi.GetTicketList(ctx, manager, ocrClient, existingEntries, excluded.AldiIds, knownItems)
 	return tickets
 }
 

@@ -182,13 +182,3 @@ func parseItemName(line ocr.OCRLine) (string, float64, error) {
 	itemNameFound = strings.Join(lineParts[:len(lineParts)-2], " ")
 	return itemNameFound, itemTotal, nil
 }
-
-func loadItemList(foundItems map[string]int, knownItems types.StoreItems) internal.Items {
-	items := make([]internal.Item, 0, 1)
-	for item, amount := range foundItems {
-		itemPrice := knownItems[item].Price
-		itemTotal := itemPrice * float64(amount)
-		items = append(items, internal.Item{Name: item, Amount: float64(amount), Price: itemPrice, Total: itemTotal})
-	}
-	return items
-}

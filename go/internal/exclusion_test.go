@@ -9,7 +9,10 @@ func TestLoadExcluded_ValidFile(t *testing.T) {
 	content := `{
 		"dia": ["id1", "id2"],
 		"carrefour": ["id3"],
-		"mercadona": []
+		"mercadona": [],
+		"alcampo": ["alc1"],
+		"carniceria": [],
+		"aldi": ["aldi1", "aldi2"]
 	}`
 
 	tmpFile, err := os.CreateTemp("", "excluded-test-*.json")
@@ -42,6 +45,15 @@ func TestLoadExcluded_ValidFile(t *testing.T) {
 	}
 	if len(excluded.MercadonaIds) != 0 {
 		t.Errorf("Expected 0 mercadona IDs, got %d", len(excluded.MercadonaIds))
+	}
+	if len(excluded.AlcampoIds) != 1 || excluded.AlcampoIds[0] != "alc1" {
+		t.Errorf("Expected alcampo ID 'alc1', got %v", excluded.AlcampoIds)
+	}
+	if len(excluded.CarniceriaIds) != 0 {
+		t.Errorf("Expected 0 carniceria IDs, got %d", len(excluded.CarniceriaIds))
+	}
+	if len(excluded.AldiIds) != 2 || excluded.AldiIds[0] != "aldi1" || excluded.AldiIds[1] != "aldi2" {
+		t.Errorf("Expected aldi IDs ['aldi1' 'aldi2'], got %v", excluded.AldiIds)
 	}
 }
 

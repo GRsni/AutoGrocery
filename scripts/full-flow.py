@@ -192,14 +192,14 @@ def run_go_service(project_root: Path) -> int:
     return 0
 
 
-def reload_cookies(credentials: dict[str]) -> bool:
+def reload_cookies(credentials: dict[str], headless=True) -> bool:
     """Reload DIA cookies. Returns True on success, False on failure."""
     print("Opening dia.es/login with invisible_playwright...")
     # Pass --no-sandbox for Docker/headless environments
     extra_args = ["--no-sandbox"]
 
     try:
-        with InvisiblePlaywright(extra_args=extra_args, headless=HEADLESS) as browser:
+        with InvisiblePlaywright(extra_args=extra_args, headless=headless) as browser:
             context = browser.new_context(
                 locale="es-ES",
                 timezone_id="Europe/Madrid",
@@ -397,15 +397,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("-f", "--force-reload", action='store_true', help="Forcefully reload cookies")
     parser.add_argument("--skip-go", action='store_true', help="Skip running the Go service, only reload cookies")
+    parser.add_argument("-NH", "--not-headless", action="store_true", help="Run the full flow script in HEAD mode")
 
     args = parser.parse_args()
-
     # Check if existing cookies are still fresh
     cookie_refresh_ok = True
     if args.force_reload or not cookies_are_fresh(COOKIES_FILE, max_age_minutes=MAX_COOKIES_AGE):
         print("Cookies will be refreshed...")
         creds = load_credentials()
-        cookie_refresh_ok = reload_cookies(credentials=creds)
+        cookie_refresh_ok = reload_cookies(credentials=creds, headless=args.not_headless)
         if not cookie_refresh_ok:
             print("Cookie refresh failed — will continue with existing cookies (if any).")
 
