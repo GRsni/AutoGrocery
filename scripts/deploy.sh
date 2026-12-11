@@ -25,6 +25,11 @@ HOST="${1:?Usage: $0 <user@host> [tag] [remote-dest]}"
 TAG="${2:-autogrocery:latest}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+# cd to project root up front: the source-hash pipeline hashes repo-relative
+# paths, which only resolve from the repo root. Running the script from a
+# subdirectory (e.g. scripts/) made every hash fail silently (xargs exit 123
+# under `set -e`, with sha256sum's stderr discarded).
+cd "$PROJECT_ROOT"
 TAR_FILE="autogrocery-latest.tar"
 CACHE_FILE="$PROJECT_ROOT/.deploy-cache"
 
@@ -37,15 +42,30 @@ fi
 DEST_PATH="${3:-/home/${REMOTE_USER}/autogrocery}"
 
 # ---------------------------------------------------------------------------
-# Caching: skip build/transfer if source files haven't changed
+# Caching: skip build/transfer if source files haven't changed AND the image
+# from this exact source is already on the remote. The cache hash is written
+# only after a deploy fully succeeds (see below) — writing it earlier let a
+# failed deploy be skipped on retry, since the remote could still hold an
+# older image under the same tag.
 # ---------------------------------------------------------------------------
 compute_source_hash() {
     # Hash every file that affects the built image (Dockerfile + sources)
     # Exclude deploy.sh itself — not part of the image, only orchestrates builds
-    git -C "$PROJECT_ROOT" ls-files \
+    local files
+    if ! files="$(git -C "$PROJECT_ROOT" ls-files \
         docker/Dockerfile go/go.mod go/go.sum go/cmd/ scripts/ config/ go/internal/ go/pkg/ go/utils/ \
-        -- ':!scripts/deploy.sh' \
-        2>/dev/null | sort | xargs sha256sum 2>/dev/null | sha256sum | cut -d' ' -f1
+        -- ':!scripts/deploy.sh' 2>/dev/null)"; then
+        echo "ERROR: 'git ls-files' failed while computing the source hash." >&2
+        return 1
+    fi
+    if [ -z "$files" ]; then
+        echo "ERROR: no tracked files found to hash (docker/, go/, scripts/, config/)." >&2
+        return 1
+    fi
+    # -d '\n' keeps filenames with spaces intact. sha256sum's stderr is NOT
+    # suppressed: a real failure (e.g. a tracked file missing on disk) must
+    # be visible, not a silent exit.
+    printf '%s\n' "$files" | sort | xargs -d '\n' sha256sum | sha256sum | cut -d' ' -f1
 }
 
 LAST_HASH=""
@@ -67,16 +87,8 @@ if [ "$FORCE_BUILD" -eq 0 ] && [ "$LAST_HASH" = "$CURRENT_HASH" ] && [ -n "$LAST
 fi
 
 # ---------------------------------------------------------------------------
-# Persist cache hash BEFORE building — survives partial failures so retries
-# skip the expensive build step when source hasn't changed
-# ---------------------------------------------------------------------------
-echo "$CURRENT_HASH" > "$CACHE_FILE"
-
-# ---------------------------------------------------------------------------
 # Build & export
 # ---------------------------------------------------------------------------
-cd "$PROJECT_ROOT"
-
 echo "=== Building Docker image for ARM64 ==="
 docker buildx build \
     --platform linux/arm64 \
@@ -116,12 +128,14 @@ echo "Remote $DEST_PATH has $(( REMOTE_FREE_KB / 1024 )) MB free — OK."
 # ---------------------------------------------------------------------------
 MAX_SCP_RETRIES=3
 SCP_RETRY=0
+SCP_OK=0
 
 while [ "$SCP_RETRY" -lt "$MAX_SCP_RETRIES" ]; do
     SCP_RETRY=$(( SCP_RETRY + 1 ))
     echo "=== Transferring to $HOST (attempt $SCP_RETRY/$MAX_SCP_RETRIES) ==="
 
     if scp "$TAR_FILE" "$HOST:$DEST_PATH/"; then
+        SCP_OK=1
         break
     fi
 
@@ -129,8 +143,10 @@ while [ "$SCP_RETRY" -lt "$MAX_SCP_RETRIES" ]; do
     sleep 5
 done
 
-if [ "$SCP_RETRY" -ge "$MAX_SCP_RETRIES" ]; then
-    echo "ERROR: SCP failed after $MAX_SCP_RETRIES attempts."
+# Only fail when no attempt succeeded — checking SCP_RETRY alone would
+# report a false error when the transfer succeeded on the final attempt.
+if [ "$SCP_OK" -ne 1 ]; then
+    echo "ERROR: SCP failed after $MAX_SCP_RETRIES attempts." >&2
     exit 1
 fi
 
@@ -147,6 +163,10 @@ echo "  Image loaded and tar cleaned up."
 
 echo "=== Verifying on remote ==="
 ssh "$HOST" "docker images | grep '$(echo $TAG | cut -d: -f1)'"
+
+# Deploy fully succeeded — record the source hash now, and only now, so a
+# failed deploy is always retried instead of being skipped as "nothing to do".
+echo "$CURRENT_HASH" > "$CACHE_FILE"
 
 echo ""
 echo "Deploy complete! Image '$TAG' is on the remote."
