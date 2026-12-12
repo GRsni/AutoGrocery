@@ -73,5 +73,6 @@ ENV HEADLESS=1
 ENV CHROME_PATH=/usr/bin/chromium
 ENV PYTHONUNBUFFERED=1
 
-# Default command: start Xvfb then run the cookie refresh script
-CMD ["sh", "-c", "Xvfb :99 -screen 0 1280x720x24 &>/dev/null & sleep 1 && python /app/scripts/full-flow.py"]
+# Entrypoint: start Xvfb, then run the cookie refresh script. Any args passed
+# to `docker run` (e.g. --stores DIGITAL) are forwarded to full-flow.py.
+ENTRYPOINT ["sh","-c","Xvfb :99 -screen 0 1280x720x24 &>/dev/null & sleep 1 && exec python /app/scripts/full-flow.py \"$@\"","--"]

@@ -142,7 +142,7 @@ def export_netscape_cookies(cookies: list[dict], filepath: Path) -> None:
     print(f"Cookies saved to: {filepath}")
 
 
-def run_go_service(project_root: Path) -> int:
+def run_go_service(project_root: Path, stores: str | None = None) -> int:
     """Build and run the Go autoGrocery service. Returns its exit code."""
     import subprocess
 
@@ -179,6 +179,10 @@ def run_go_service(project_root: Path) -> int:
                 )
                 return build.returncode
             cmd = [str(binary_path)]
+
+    # Only forward --stores when set; the Go flag defaults to all stores.
+    if stores:
+        cmd += ["--stores", stores]
 
     result = subprocess.run(
         cmd,
@@ -398,6 +402,7 @@ def main():
     parser.add_argument("-f", "--force-reload", action='store_true', help="Forcefully reload cookies")
     parser.add_argument("--skip-go", action='store_true', help="Skip running the Go service, only reload cookies")
     parser.add_argument("-NH", "--not-headless", action="store_true", help="Run the full flow script in HEAD mode")
+    parser.add_argument("--stores", action='store', help="Override the list of stores to fetch by Go service")
 
     args = parser.parse_args()
     # Check if existing cookies are still fresh
@@ -414,7 +419,7 @@ def main():
         return
 
     print("Running go service")
-    go_exit_code = run_go_service(PROJECT_ROOT)
+    go_exit_code = run_go_service(PROJECT_ROOT, args.stores)
     if go_exit_code != 0:
         sys.exit(go_exit_code)
    
