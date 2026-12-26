@@ -49,9 +49,9 @@ func getTicketItems(lines []ocr.OCRLine, knownItems types.StoreItems, subjectTot
 		line := lines[i]
 		if strings.Contains(line.Text, "TOT ") && i+1 < len(lines) && strings.Contains(lines[i+1].Text, "TARJETA ") {
 			slog.Info("Reached end of ticket, searching total", "STORE", constants.ALCAMPO)
-			totTotalString, _ := strings.CutPrefix(line.Text, "TOT ")
-			totTotal := utils.ParsePrice(strings.Replace(totTotalString, " ", ".", 1))
-			tarjetaTotalString, _ := strings.CutPrefix(lines[i+1].Text, "TARJETA ")
+			_, totTotalStringAFter, _ := strings.Cut(line.Text, "TOT ")
+			totTotal := utils.ParsePrice(strings.Replace(totTotalStringAFter, " ", ".", 1))
+			_, tarjetaTotalString, _ := strings.Cut(lines[i+1].Text, "TARJETA ")
 			tarjetaTotal := utils.ParsePrice(strings.Replace(tarjetaTotalString, " ", ".", 1))
 
 			if utils.FloatsEqualWithDelta(totTotal, tarjetaTotal, 0.1) &&

@@ -266,7 +266,8 @@ func getEntryFromSheet(resp *sheets.ValueRange, startingRow int) (*Entry, int, e
 			if len(row) < 6 {
 				return nil, startingRow, fmt.Errorf("ragged row %d inside ticket block: %d cells, want 6", j, len(row))
 			}
-			if utils.ExtractString(row[4]) != "TOTAL" {
+
+			if !strings.Contains(utils.ExtractString(row[4]), "TOTAL") {
 				continue
 			}
 			total = utils.ParsePrice(utils.ExtractString(row[5]))
