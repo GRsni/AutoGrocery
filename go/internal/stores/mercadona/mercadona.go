@@ -21,7 +21,7 @@ import (
 )
 
 const GmailLabelId = "Label_2031551581397134603"
-const TicketHeaderRows = 7
+const TicketHeaderRows = 6
 
 func GetTicketList(ctx context.Context, manager gm.Manager, existingEntries sh.Entries, excludedIds []string) []internal.Ticket {
 	tickets := make([]internal.Ticket, 0)
