@@ -100,3 +100,4 @@ PROJECT_CONTEXT.md
 **/__pycache__/
 config/excluded.json
 config/known-items.json
+.deploy-cache
